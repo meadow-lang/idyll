@@ -126,8 +126,8 @@ pub const STEPS: &[Step] = &[
             "accepts: `:prove {a : Type} -> a -> a` finds `\\x -> x`.",
             "",
             "`:ir` shows what a block of code is at every stage of the compiler,",
-            "from tokens to Cut, and on through Meadow's AxCut to LLVM. Run",
-            "one of these, then `:ir`.",
+            "from tokens to Cut, which Meadow's runtimes run. Run one of",
+            "these, then `:ir`.",
         ],
         examples: &[ok("showInt (6 * 7)"), ok("\\(x : Int) -> x + 1")],
     },
@@ -189,6 +189,26 @@ pub const STEPS: &[Step] = &[
             ok("inc : Int -> Int\ninc n = n + 1"),
             ok("add : Int -> Int -> Int\nadd x y = x + y"),
             ok("add (inc 1) 40"),
+        ],
+    },
+    Step {
+        title: "Operators and sections",
+        section: Section::Basics,
+        text: &[
+            "An operator is defined as a function is, written between its",
+            "arguments, and `infixl 6 <+>` says how it groups: to the left,",
+            "as tightly as `+`. A name in backticks is an operator too.",
+            "",
+            "A section is an operator waiting for one of its operands: `(+ 1)`",
+            "adds one, and `(10 -)` takes from ten.",
+        ],
+        examples: &[
+            ok("infixl 6 <+>
+(<+>) : Int -> Int -> Int
+a <+> b = a * 10 + b"),
+            ok("(1 <+> 2 <+> 3, 1 <+> 2 * 3)"),
+            ok("((+ 1) 2, (10 -) 3)"),
+            ok("3 |> (* 2) |> (+ 1)"),
         ],
     },
     Step {
@@ -280,6 +300,20 @@ use Point.*"),
             ok("area : (s : [] Size) -> Int\narea s = s.width * s.height"),
             ok("taller : (s : [] Size) -> Size\ntaller s = { s | height = s.height * 2 }"),
             ok("area (taller (Size { width = 3, height = 4 }))"),
+        ],
+    },
+    Step {
+        title: "Field puns",
+        section: Section::Basics,
+        text: &[
+            "A field set to a variable of its own name can be written as the",
+            "name alone: the pattern `Size { width, height }` binds both, and",
+            "`Size { width, height }` builds one from them.",
+        ],
+        examples: &[
+            ok("turned : Size -> Size
+turned (Size { width, height }) = Size { width = height, height = width }"),
+            ok("(turned (Size { width = 3, height = 4 })).width"),
         ],
     },
     Step {
@@ -633,6 +667,24 @@ sign n
   | n == 0 = 0
   | otherwise = 1"),
             ok("sign (0 - 5) + 10 * sign 7"),
+        ],
+    },
+    Step {
+        title: "Where",
+        section: Section::Matching,
+        text: &[
+            "`where` after an equation defines what its right-hand side uses,",
+            "as a `let` does, but after it. With guards, what it defines is in",
+            "scope in each guard and in what the guard chooses.",
+        ],
+        examples: &[
+            ok("thrice : (n : [] Int) -> Int
+thrice n
+  | tripled < 0 = 0 - 1
+  | tripled == 0 = 0
+  | otherwise = 1
+  where tripled = n * 3"),
+            ok("thrice (0 - 2) + 10 * thrice 5"),
         ],
     },
     Step {
@@ -1142,8 +1194,9 @@ main () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
         examples: &[
             ok("use Std.Collections.List (map, reverse)"),
             ok("reverse (map (\\(x : Int) -> x * 2) #[1, 2, 3])"),
-            ok("use Std.Collections.Vec (Vec, fromList, index)\nuse Std.Num.Fin.Fin.*"),
-            ok("index (FS FZ) (fromList #[10, 20, 30])"),
+            // (under a name of its own: the tour has a `Vec` already)
+            ok("use Std.Collections.Vec as Indexed\nuse Std.Num.Fin.Fin.*"),
+            ok("Indexed.index (FS FZ) (Indexed.fromList #[10, 20, 30])"),
             ok("use Std.Collections.Vector (Vector, pushBack, pushFront, empty, toList)"),
             ok("toList (pushFront (pushBack (pushBack empty 2) 3) 1)"),
             ok("use Std.Collections.HashMap as HashMap"),
@@ -1162,6 +1215,79 @@ mod tests {
     use super::*;
     use idyllic::pipeline::{Evaluation, Options, Session};
     use idyllic_diagnostics::OutputStyle;
+
+    /// `front/src/Tour.mw`: this tour, written out for front/'s REPL.
+    fn written_out() -> String {
+        fn text(s: &str) -> String {
+            let mut out = String::from("\"");
+            let mut chars = s.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => out.push_str("\\\\"),
+                    '"' => out.push_str("\\\""),
+                    '\n' => out.push_str("\\n"),
+                    // (an interpolation, if not escaped)
+                    '$' if chars.peek() == Some(&'{') => out.push_str("\\$"),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+            out
+        }
+        let mut out = String::from(
+            "-- `:tour`'s steps, for front/'s REPL (`Prompt`): the Rust REPL's\n\
+             -- (`idyll-driver/src/tour.rs`), written out by `cargo test --bin idyll\n\
+             -- write_tour -- --ignored` whenever the tour changes, so that both take the\n\
+             -- same one. `the_tour_is_written_out` fails while this file is behind it.\n\n\
+             -- A step: its title, which part of the tour it is in (an index into\n\
+             -- `sections`), what it says, a line each, and what to type, in order, each\n\
+             -- with the headline of the error it is there to show, or \"\".\n\
+             @pub record Step = {\n  title : String,\n  section : Int,\n  text : [String],\n  examples : [(String, String)]\n}\n\n\
+             -- Each part of the tour: its title, and the words `:tour` takes for it.\n\
+             @pub def sections : [(String, [String])] =\n  [\n",
+        );
+        let words = ["basics basic", "grades grade linearity", "dependent types", "matching patterns match", "effects effect handlers", "modules module use packages"];
+        for (i, section) in Section::ALL.iter().enumerate() {
+            let named: Vec<String> = words[i].split(' ').map(text).collect();
+            for word in words[i].split(' ') {
+                assert_eq!(Section::named(word), Some(*section), "{word}");
+            }
+            let sep = if i + 1 < Section::ALL.len() { "," } else { "" };
+            out.push_str(&format!("    ({}, [{}]){sep}\n", text(section.title()), named.join(", ")));
+        }
+        out.push_str("  ]\n\n@pub def steps : [Step] =\n  [\n");
+        for (i, step) in STEPS.iter().enumerate() {
+            let section = Section::ALL.iter().position(|s| *s == step.section).expect("every section is in ALL");
+            out.push_str(&format!("    Step {{\n      title = {},\n      section = {section},\n      text =\n        [\n", text(step.title)));
+            for (j, line) in step.text.iter().enumerate() {
+                let sep = if j + 1 < step.text.len() { "," } else { "" };
+                out.push_str(&format!("          {}{sep}\n", text(line)));
+            }
+            out.push_str("        ],\n      examples =\n        [\n");
+            for (j, ex) in step.examples.iter().enumerate() {
+                let sep = if j + 1 < step.examples.len() { "," } else { "" };
+                out.push_str(&format!("          ({}, {}){sep}\n", text(ex.source), text(ex.rejected_with.unwrap_or(""))));
+            }
+            let sep = if i + 1 < STEPS.len() { "," } else { "" };
+            out.push_str(&format!("        ]\n    }}{sep}\n"));
+        }
+        out.push_str("  ]\n");
+        out
+    }
+
+    const WRITTEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../front/src/Tour.mw");
+
+    #[test]
+    #[ignore = "writes front/src/Tour.mw: run it when the tour changes"]
+    fn write_tour() {
+        std::fs::write(WRITTEN, written_out()).expect("front/src/Tour.mw is written");
+    }
+
+    #[test]
+    fn the_tour_is_written_out() {
+        let there = std::fs::read_to_string(WRITTEN).unwrap_or_default().replace("\r\n", "\n");
+        assert_eq!(there, written_out(), "write it out: cargo test --bin idyll write_tour -- --ignored");
+    }
 
     /// Every example, entered in the order the tour gives them, which is the
     /// order someone taking it would type them.  A tour whose examples do

@@ -500,6 +500,43 @@ fun checkMain (tc : Checker s) (ctx : Ctx) (main : Ident) (world : Value) : Bool
       let w = if fits then () else T.errorOf tc "MainType" [quote tc ctx.lvl ty] [] in
       fits
 
+-- --- tests -----------------------------------------------------------------------------
+
+-- Each `@test` of a module checked: its unique, its name (`Module.test`, or
+-- the bare name in a package's root), and whether it is one, `() -> ()`
+-- with at most the effects the runtime handles. What is not is reported, so
+-- this is asked once what the module compiles to has been taken.
+@pub fun testsChecked (c : Checked s) (m : Renamed) : [(Int, String, Bool)] ! { St s | e } =
+  let h = hirArena m.hir in
+  let binds = V.concatMap (\g -> groupBinds h g) (hirModuleGroups h (hirRoot m.hir)) in
+  V.concatMap
+    (\u ->
+      match V.find (\b -> uniqueOf h (hirBindName h b) == u) binds with
+      | None -> []
+      | Just b ->
+          let x = hirBindName h b in
+          let fits = T.placing c.tc (metaHirBind h b) (\() -> checkTest c.tc c.top (hirIdentText h x) (identOf h x) c.world) in
+          [(u, qualified m u (hirIdentText h x), fits)])
+    m.tests
+
+-- A test is `() -> ()`, with at most the effects the runtime handles, as
+-- `main` is.
+fun checkTest (tc : Checker s) (ctx : Ctx) (name : String) (test : Ident) (world : Value) : Bool ! { St s | e } =
+  match X.lookup ctx test with
+  | None -> False
+  | Just (_, ty, _) ->
+      let unit = Value.LitTy Builtin.Unit in
+      let fits =
+        match force tc ty with
+        | Value.Pi x Icit.Explicit _ _ dom cod ->
+            let (result, effects) = splitComp tc (apply tc cod (Va.vvar ctx.lvl x)) in
+            unify tc ctx.lvl dom unit and unify tc (ctx.lvl + 1) result unit and effectsFit tc (ctx.lvl + 1) effects world
+        | Value.Error -> True
+        | _ -> False
+      in
+      let w = if fits then () else T.errorOf tc "TestType" [quote tc ctx.lvl ty] [name] in
+      fits
+
 -- --- the dump --------------------------------------------------------------------------
 
 fun sorted (xs : [String]) : [String] =

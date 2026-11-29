@@ -1,0 +1,234 @@
+# Build `idyll` -- front/'s compiler, written in Meadow -- for every platform
+# it runs on, as the archives `meadowup` installs:
+#
+#   idyll-<target>.tar.gz   (.zip on Windows), holding
+#     idyll                 a native executable, the prelude and Std in it
+#     requires              the meadow it needs (release/requires)
+#
+# Asset names carry no version, so an installer finds them by the release's
+# tag alone. The release's name says which build it is: `stable <version>
+# <day> <commit>`, or `nightly <day> <commit>`.
+#
+# **Stable** is a rolling release: the tag `v0.1.0-alpha` moves, and pushing it
+# builds and replaces that release, which is what `/releases/latest` names.
+#
+#     git tag -f v0.1.0-alpha && git push -f origin v0.1.0-alpha
+#
+# **Nightly** is `nightly.yml`, which calls this workflow for the builds and
+# publishes them itself. A manual run builds everything and publishes nothing.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      channel:
+        description: "`stable` or `nightly`: what the build says it is"
+        type: string
+        required: true
+      date:
+        description: "The day of the build, as its version says it"
+        type: string
+        default: ""
+      commit:
+        description: "The commit it is built from, short"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CHANNEL: ${{ inputs.channel || (github.ref_type == 'tag' && 'stable') || 'dev' }}
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    # A target marked experimental that fails does not hold up the others.
+    continue-on-error: ${{ matrix.experimental == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            experimental: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            experimental: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # As Meadow's own release does: the macos-26 image's Command Line Tools
+      # link against an SDK they cannot read, and Xcode's is one they can.
+      - name: Use Xcode's SDK
+        if: runner.os == 'macOS'
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+          sdk="$xcode/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
+          sudo ln -sfn "$sdk" /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+
+      # Silo links with clang: the Windows images carry LLVM but leave it off
+      # the path.
+      - name: Put LLVM on the path
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+
+      - name: Install Meadow (nightly)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/meadow-lang/meadow/master/scripts/meadowup-init.sh | sh -s -- --version nightly
+          echo "$HOME/.meadow/bin" >> "$GITHUB_PATH"
+
+      # (meadowup-init.sh has no Windows build to fetch: meadowup's own)
+      - name: Install Meadow (nightly)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          gh release download nightly --repo meadow-lang/meadow --pattern meadowup-x86_64.exe --dir "$RUNNER_TEMP"
+          "$RUNNER_TEMP/meadowup-x86_64.exe" install nightly --no-modify-path
+          echo "$USERPROFILE\\.meadow\\bin" >> "$GITHUB_PATH"
+
+      - name: Say which build it is
+        shell: bash
+        env:
+          DAY: ${{ inputs.date }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          meadow --version
+          day="${DAY:-$(date -u +%Y-%m-%d)}"
+          commit="${COMMIT:-$(git rev-parse --short=7 HEAD)}"
+          case "$CHANNEL" in
+            stable) version="0.1.0-alpha ($day $commit)" ;;
+            nightly) version="0.1.0-alpha-nightly ($day $commit)" ;;
+            *) version="0.1.0-alpha-dev ($day $commit)" ;;
+          esac
+          grep -q 'version "0.1.0-alpha (dev)"' front/src/Main.mw
+          sed -i.orig "s/version \"0.1.0-alpha (dev)\"/version \"$version\"/" front/src/Main.mw
+          rm front/src/Main.mw.orig
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: front
+        run: meadow build --release
+
+      # The executable as it will be installed: a package made, run and
+      # tested by it, on the meadow it was built with.
+      - name: Smoke test
+        shell: bash
+        run: |
+          exe=""
+          [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+          dir="$RUNNER_TEMP/idyll"
+          mkdir -p "$dir"
+          cp "front/target/release/native/silo/Idyll$exe" "$dir/idyll$exe"
+          cp release/requires "$dir/requires"
+          export IDYLL_HOME="$RUNNER_TEMP/idyll-home"
+          "$dir/idyll$exe" --version | grep -F "$VERSION"
+          cd "$RUNNER_TEMP"
+          "$dir/idyll$exe" new Smoke
+          cd Smoke
+          "$dir/idyll$exe" run | tail -1 | grep -qx 'Hello, world!'
+          printf '\nuse Std.Test (assert)\n\n@test\nadds : () -> () ! Eff\nadds () = assert (1 + 1 == 2) "adds"\n' > src/Smoke.idl
+          "$dir/idyll$exe" test | grep -q '1 passed; 0 failed'
+
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          tar -czf "idyll-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/idyll" idyll requires
+
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "$env:RUNNER_TEMP/idyll/idyll.exe", "$env:RUNNER_TEMP/idyll/requires" -DestinationPath "idyll-${{ matrix.target }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idyll-${{ matrix.target }}
+          path: |
+            idyll-*.tar.gz
+            idyll-*.zip
+          if-no-files-found: error
+
+  # The VS Code extension, attached beside the binaries.
+  extension:
+    name: vsix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build
+        run: editors/vscode/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idyll-vsix
+          path: editors/vscode/*.vsix
+          if-no-files-found: error
+
+  # What is published, in one artifact.
+  assets:
+    needs: [build, extension]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: idyll-*
+          path: assets
+          merge-multiple: true
+      - run: ls -l assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: assets/*
+          if-no-files-found: error
+
+  # Pushing a version's tag publishes the stable release, replacing what was
+  # under it: the tag moves.
+  publish:
+    needs: [assets]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: artifacts
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          name="stable ${TAG#v} $(date -u +%Y-%m-%d) $(git rev-parse --short=7 HEAD)"
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
+          gh release create "$TAG" $(find artifacts -type f) \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --latest \
+            --title "$name" \
+            --notes "Idyll ${TAG#v} as of $(git rev-parse --short=7 HEAD). A rolling release: this tag moves. Install it with \`meadowup install idyll\`."

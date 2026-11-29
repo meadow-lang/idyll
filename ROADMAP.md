@@ -30,10 +30,10 @@ own. Where a new construct needs syntax, it should look like Haskell (or
 Agda, for anything dependent) before it looks like anything else.
 
 **The REPL tour grows with the language.** Every feature that lands gets a
-step in the tour (`:tour` in `idyll`, in `idyll-driver/src/tour.rs`), in the
-section it belongs to, with a new section for each phase that adds a new
-kind of thing. The tour's tests replay every example through a REPL
-session, so the tour always matches the language; examples meant to be
+step in the tour (`:tour`, written in `idyll-driver/src/tour.rs` and written
+out from there into `front/src/Tour.mw`), in the section it belongs to, with
+a new section for each phase that adds a new kind of thing. The tour's tests
+replay every example through each REPL's session, so the tour always matches the language; examples meant to be
 rejected are pinned to their error. So each phase's *done when* includes:
 and the tour has steps for it.
 

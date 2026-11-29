@@ -15,6 +15,8 @@ use Lingua.Repl (Reply, Hit, hitName)
 use Lingua.Diagnostic (Diagnostic, renderAll, whereAt, isError)
 use Lingua.Lang (Meta)
 use Idyll.Session
+use Idyll.Driver (meadowExe)
+use Idyll.Tour (Step, steps, sections)
 use Idyll.Messages (diagnosticsIn, shiftedBack)
 use Idyll.Find as Find
 use Idyll.Prove as Prove
@@ -23,6 +25,9 @@ use Idyll.Syntax (parseIdyll)
 use Idyll.Layout as Layout
 use Idyll.Surface as Surface
 use Idyll.Rename as Rename
+use Idyll.Rename (PackageNames)
+use Idyll.Compiled (compiledOf)
+use Idyll.Link (linked, toLink)
 use Idyll.Scc (sccModule)
 use Idyll.Check (checkedAgainst)
 use Strata.Core as C
@@ -120,10 +125,18 @@ fun ran (program : String) (earlier : Int) prelude std =
             | Just shown -> (said ++ shown, False)
             | None -> (said ++ onCek m deps ty, False)
 
--- What running a program's expression on the CEK machine says.
+-- What running a program's expression on the CEK machine says: linked with
+-- what it depends on, as what Glade runs is.
 fun onCek m deps (ty : String) =
   runSt (\() ->
-    let c = checkedAgainst (sccModule m) False deps in
+    let grouped = sccModule m in
+    let c = checkedAgainst grouped False deps in
+    let c =
+      if V.isEmpty deps then c
+      else
+        let own = compiledOf c grouped (PackageNames.PackageNames [] [] [] [] [] [] [] []) in
+        linked c own (toLink own deps)
+    in
     let p = Cek.programOf c in
     match p.body with
     | None -> ": ${ty}"
@@ -144,7 +157,7 @@ fun onGlade (program : String) prelude std (ty : String) =
       match writeString (file, cut) with
       | Err _ -> None
       | Ok _ ->
-          match run "meadow" ["cut", file] with
+          match run (meadowExe ()) ["cut", file] with
           | Err _ -> None
           | Ok (code, out, err) ->
               let out = S.join "\n" (S.split "\r\n" out) in
@@ -176,37 +189,83 @@ fun valueOf p term (ty : String) =
 def fuel = 5000000
 
 -- What is wrong, drawn against the entry: of what is wrong with the whole
--- program, what is in the entry (or nowhere in particular).
+-- program, what is in the entry (or nowhere in particular). The session is
+-- checked as one program, so an entry can also change what an earlier one
+-- means (a `use` of a name declared already): then what is wrong there is
+-- drawn against the session, and said to be the entry's doing.
 fun drawn (program : String) (earlier : Int) (ds : [Diagnostic]) : String =
   let entry = S.slice program earlier (S.byteLength program) in
   let mine = V.filter (\d -> match whereAt d with | Meta.Meta a b -> a >= earlier or (a == 0 and b == 0)) ds in
-  renderAll "entry" entry (V.map (\d -> shiftedBack d earlier) mine)
+  if V.any isError ds and not (V.any isError mine) then
+    "Error: this entry changes what an earlier one means, which then does not check\n"
+      ++ renderAll "session" program (V.filter isError ds)
+  else renderAll "entry" entry (V.map (\d -> shiftedBack d earlier) mine)
 
 -- --- the rest of what the prompt asks ---------------------------------------------
 
 fun treeIn db file = answered (fst (parseIdyll "")) (\() -> fst (sessionParsed db file))
 
--- Where the parser's errors are, in bytes: an entry with one is not
--- finished. Nor is one that ends in a signature, which waits for its
--- equations (as the Rust REPL's does): its end is taken for an error.
+-- Where the line editor is told the entry is unfinished: at its end, if the
+-- entry wants more lines (`wantsMore`, the Rust REPL's rule); else nowhere,
+-- and it is entered, whatever is wrong with it said then.
 fun errorsIn db file =
   answered [] (\() ->
-    let errs = V.map fst (snd (sessionParsed db file)) in
     let text = sessionSource db file in
-    if V.isEmpty errs and awaitsEquations text then [S.byteLength text] else errs)
+    if wantsMore text (not (V.isEmpty (snd (sessionParsed db file)))) then [S.byteLength text] else [])
 
--- Whether `text`'s last line is a signature, `name : type`, that nothing
--- after it defines.
-fun awaitsEquations (text : String) : Bool =
-  let lines = V.filter (\l -> not (S.isEmpty (S.trim l))) (S.split "\n" text) in
-  match V.last lines with
-  | Just last ->
-      (match S.split " : " last with
-       | [] -> False
-       | parts ->
-           let name = S.trim (V.getOr "" parts 0) in
-           V.len parts > 1 and not (S.startsWith " " last) and isName name)
-  | None -> False
+-- Whether the entry being typed takes another line rather than being
+-- entered, as the Rust REPL decides (`needs_continuation`): an entry of
+-- several lines is entered by an empty line, as a definition's equations
+-- each parse alone; one of one line waits if it is a signature, has a
+-- bracket open, ends in something that wants more, or does not parse.
+fun wantsMore (text : String) (broken : Bool) : Bool =
+  let trimmed = S.trimStart text in
+  let lines = S.split "\n" text in
+  let multiline = V.len lines > 1 in
+  if S.startsWith ":" trimmed and not (S.startsWith ":ir" trimmed and multiline) then False
+  else if S.endsWith "\\" (S.trimEnd text) then True
+  else if multiline then not (S.isEmpty (S.trim (M.unwrapOr "" (V.last lines))))
+  else
+    let code = codeOnly text in
+    opensSignature code or bracketDepth code > 0 or dangles code or broken
+
+-- A line's code: strings emptied, and a `--` comment gone.
+fun codeOnly (line : String) : String = codeFrom line 0 False ""
+
+fun codeFrom (line : String) (i : Int) (quoted : Bool) (done : String) : String =
+  if i >= S.byteLength line then done
+  else
+    let c = S.slice line i (i + 1) in
+    if quoted then
+      if c == "\\" then codeFrom line (i + 2) True done
+      else codeFrom line (i + 1) (c != "\"") (if c == "\"" then done ++ c else done)
+    else if c == "-" and S.startsWith "--" (S.drop line i) then done
+    else codeFrom line (i + 1) (c == "\"") (done ++ c)
+
+-- Whether a line is a signature with nothing defined yet: `f : T`, or
+-- `(++) : T`.
+fun opensSignature (code : String) : Bool =
+  let line = S.trimStart code in
+  match S.split " : " line with
+  | [] -> False
+  | parts ->
+      let name = S.trim (V.getOr "" parts 0) in
+      V.len parts > 1 and not (S.contains "=" line) and (isName name or (S.startsWith "(" name and S.endsWith ")" name))
+
+fun bracketDepth (code : String) : Int =
+  V.foldl
+    (\depth i ->
+      let c = S.slice code i (i + 1) in
+      if c == "(" or c == "[" or c == "{" then depth + 1
+      else if c == ")" or c == "]" or c == "}" then depth - 1
+      else depth)
+    0
+    (V.range 0 (S.byteLength code))
+
+-- Whether the line ends in something that wants more after it.
+fun dangles (code : String) : Bool =
+  let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.trim code)) in
+  V.elem (M.unwrapOr "" (V.last words)) ["->", "=", "where", "of", "with", "let", "in", "if", "then", "else", "\\", "|", ",", "::", "++"]
 
 -- A lower-case name alone: a definition's.
 fun isName (s : String) : Bool =
@@ -252,8 +311,152 @@ def promptCommands =
     ("tactic", "?NAME", "prove the goal ?name a step at a time, each step a `:by`", beganProof),
     ("by", "TACTIC", "a step of the proof under way: intro, intros, exact, refine, apply, cases, induction, rewrite, search, undo", steppedProof),
     ("qed", "", "keep the proof under way: the declarations, the goal filled", keptProof),
-    ("abandon", "", "drop the proof under way", \db rest -> (let u = setSessionProving db 0 None in Reply.Said "(abandoned)"))
+    ("abandon", "", "drop the proof under way", \db rest -> (let u = setSessionProving db 0 None in Reply.Said "(abandoned)")),
+    ("tour", "[N | SECTION | off]", "a guided tour of the language, one step at a time", tourCommand),
+    ("next", "", "the tour's next step", nextStep),
+    ("back", "", "the tour's step before", backStep),
+    ("try", "", "put the step's next example on the prompt", tryStep),
+    ("n", "", "the tour's next step", nextStep),
+    ("b", "", "the tour's step before", backStep),
+    ("t", "EXPR", "what an expression is, without running it", typeOfEntry),
+    ("h", "", "this", \db rest -> Reply.Entry ":help"),
+    ("q", "", "quit", \db rest -> Reply.Leave "")
   ]
+
+-- --- the tour ----------------------------------------------------------------
+
+-- Where the tour is, the step showing (-1 for none) and how many of its
+-- examples `:try` has offered.
+fun tourAt db = answered (0 - 1, 0) (\() -> sessionTour db 0)
+
+-- `:tour`: the step showing, or what there is; `:tour N`, `:tour SECTION`,
+-- `:tour off`.
+fun tourCommand db rest =
+  let what = S.trim rest in
+  if S.isEmpty what then
+    (match tourAt db with
+     | (at, _) -> if at >= 0 then shownStep db at else Reply.Said (tourContents ()))
+  else if what == "off" or what == "end" or what == "stop" then
+    let u = setSessionTour db 0 (0 - 1, 0) in
+    Reply.Said "(the tour is over; everything you defined is still here)"
+  else
+    let named = V.find (\i -> match V.get sections i with | Just (_, words) -> V.elem what words | None -> False) (V.range 0 (V.len sections)) in
+    match (named, S.toInt what) with
+    | (Just section, _) ->
+        (match firstOf section with
+         | Just at -> shownStep db at
+         | None -> Reply.Said "(that section has no steps yet)")
+    | (_, Just n) ->
+        if n >= 1 and n <= V.len steps then shownStep db (n - 1) else noSuchStep what
+    | _ -> noSuchStep what
+
+fun noSuchStep (what : String) = Reply.Said "(there is no step or section called ${what})\n${tourContents ()}"
+
+fun nextStep db rest =
+  match tourAt db with
+  | (at, _) ->
+      if at < 0 then shownStep db 0
+      else if at + 1 < V.len steps then shownStep db (at + 1)
+      else
+        let u = setSessionTour db 0 (0 - 1, 0) in
+        Reply.Said "(that was the last step. The tour grows as Idyll does; TUTORIAL.md has everything in detail.)"
+
+fun backStep db rest =
+  match tourAt db with
+  | (at, _) -> shownStep db (if at > 0 then at - 1 else 0)
+
+-- `:try`: the step's next example on the prompt, round again after the last.
+fun tryStep db rest =
+  match tourAt db with
+  | (at, tried) ->
+      match V.get steps at with
+      | None -> Reply.Said "(`:tour` first, and `:try` will offer what to type)"
+      | Just (step : Step) ->
+          let next = if tried >= V.len step.examples then 0 else tried in
+          let u = setSessionTour db 0 (at, next + 1) in
+          (match V.get step.examples next with
+           | Just (source, _) -> Reply.Edit source
+           | None -> Reply.Said "")
+
+-- The first step of a section, if it has any.
+fun firstOf (section : Int) : Maybe Int =
+  V.find (\i -> match V.get steps i with | Just (s : Step) -> s.section == section | None -> False) (V.range 0 (V.len steps))
+
+-- What the tour has to offer: its sections, and where each begins.
+fun tourContents () : String =
+  let listed =
+    V.map
+      (\i ->
+        match V.get sections i with
+        | None -> ""
+        | Just (title, _) ->
+            let these = V.filter (\k -> match V.get steps k with | Just (s : Step) -> s.section == i | None -> False) (V.range 0 (V.len steps)) in
+            match V.head these with
+            | None -> ""
+            | Just first ->
+                let titles = V.map (\k -> match V.get steps k with | Just (s : Step) -> "    ${padded (show (k + 1)) 3}. ${s.title}" | None -> "") these in
+                "  ${title}${S.repeat " " (if S.byteLength title < 22 then 22 - S.byteLength title else 0)} ${show (V.len these)} steps, from :tour ${show (first + 1)}\n${S.join "\n" titles}\n")
+      (V.range 0 (V.len sections))
+  in
+  S.join
+    "\n"
+    (V.concat [
+       ["", "  A tour of Idyll", ""],
+       listed,
+       [
+         "  :next starts at the beginning, and a section can be started by name:",
+         "  :tour grades or :tour dependent.",
+         "  The examples define names, so take it again after a :reset."
+       ]
+     ])
+
+-- `text` with spaces before it, to `width` bytes.
+fun padded (text : String) (width : Int) : String =
+  S.repeat " " (if S.byteLength text < width then width - S.byteLength text else 0) ++ text
+
+-- Step `at`, shown and remembered: its words, its examples, and how to go
+-- on. What follows is the ordinary prompt.
+fun shownStep db (at : Int) =
+  match V.get steps at with
+  | None -> Reply.Said (tourContents ())
+  | Just (step : Step) ->
+      let u = setSessionTour db 0 (at, 0) in
+      let section = match V.get sections step.section with | Just (title, _) -> title | None -> "" in
+      let words = V.map (\line -> if S.isEmpty line then "" else "  ${line}") step.text in
+      let examples =
+        V.map
+          (\i ->
+            match V.get step.examples i with
+            | None -> ""
+            | Just (source, refused) ->
+                let number = "${show (i + 1)}." in
+                let note = if S.isEmpty refused then "" else "   (an error, on purpose)" in
+                let lines = S.split "\n" source in
+                let gap = S.repeat " " (S.byteLength number) in
+                S.join
+                  "\n"
+                  (V.map
+                    (\k ->
+                      let line = V.getOr "" lines k in
+                      let tail = if k + 1 == V.len lines then note else "" in
+                      "  ${if k == 0 then number else gap} ${line}${tail}")
+                    (V.range 0 (V.len lines))))
+          (V.range 0 (V.len step.examples))
+      in
+      Reply.Said
+        (S.join
+          "\n"
+          (V.concat [
+             ["", "  Step ${show (at + 1)} of ${show (V.len steps)}: ${step.title}  (${section})", ""],
+             words,
+             [""],
+             examples,
+             [
+               "",
+               "  :try puts the next of those on the prompt (an empty line runs it),",
+               "  :next moves on, :back goes back."
+             ]
+           ]))
 
 -- `:module`: what has been declared so far, a line each, as the Rust REPL
 -- lists it.
@@ -421,6 +624,31 @@ fun typeOfEntry db rest =
             | Just ty -> Reply.Said "${rest} : ${C.shown m.linearBody ty}"
             | None -> Reply.Said "${rest} is no expression")
 
+-- Every example of the tour, entered in the order the tour gives them, as
+-- someone taking it would: what does not do as the tour says -- accepted, or
+-- refused with the error it is there to show -- each with what was said.
+-- `Idyll replay`, which the comparison tests run (natively: on Glade, as
+-- `meadow test` would, this takes many minutes); the Rust REPL's tour is
+-- held to the same (`tour.rs`).
+@pub fun replayedTour () =
+  let db = newSession () in
+  V.concatMap
+    (\i ->
+      match V.get steps i with
+      | None -> []
+      | Just (step : Step) ->
+          V.concatMap
+            (\ex ->
+              match ex with
+              | (source, refused) ->
+                  let u = setSessionSource db 0 source in
+                  let said = entered db 0 in
+                  let errors = V.filter (\l -> S.startsWith "Error: " l) (S.split "\n" said) in
+                  if errors == (if S.isEmpty refused then [] else ["Error: ${refused}"]) then []
+                  else ["step ${show (i + 1)} (${step.title}): ${source}\n${said}"])
+            step.examples)
+    (V.range 0 (V.len steps))
+
 -- --- tests ---------------------------------------------------------------------------
 
 use Std.Test (assertEq)
@@ -432,6 +660,34 @@ fun enteredAll (entries : [String]) =
 
 @test fun anExpressionIsItsValueAndType () =
   assertEq (enteredAll ["1 + 2"]) ["3 : Int"] "as the Rust REPL says it"
+
+-- (the CEK machine, which a session without Meadow runs entries on, once
+-- ran them unlinked, so anything of Std was stuck)
+@test fun theCekMachineRunsWhatStdGives () =
+  let db = batchSession () in
+  let program = "use Std.Collections.List (map)\nmap (\\(n : Int) -> n + 1) (1 :: 2 :: Nil)\n" in
+  let said =
+    match preparedProgram program (preludeIn db) (\u -> stdIn db) with
+    | Ok (m, deps, _) -> onCek m deps "List Int"
+    | Err _ -> "does not parse"
+  in
+  assertEq said "2 :: 3 :: Nil : List Int" "linked with Std"
+
+@test fun anEntryWaitsForWhatItNeeds () =
+  let waits = V.map (\t -> wantsMore t False) ["data V where", "f : Int -> Int", "(<+>) : Int", "x = (1 +", "y =", "let a = 1 \\", "data V where\n  A", "f x = x\n  where y = 1"] in
+  let goes = V.map (\t -> wantsMore t False) ["1 + 2", "double n = n + n", "x = \"(\"", "y = 1 -- (", "data V where\n  A\n", ":t 1", "f : Int = 1"] in
+  assertEq (waits, goes) (V.replicate 8 True, V.replicate 7 False) "as the Rust REPL decides"
+
+@test fun theTourIsTakenAStepAtATime () =
+  let db = batchSession () in
+  let said = \reply -> match reply with | Reply.Said s -> s | Reply.Edit s -> s | _ -> "" in
+  let contents = said (tourCommand db "") in
+  let first = said (nextStep db "") in
+  let tried = [said (tryStep db ""), said (tryStep db ""), said (tryStep db ""), said (tryStep db "")] in
+  let grades = said (tourCommand db "grades") in
+  let a = assertEq (S.contains "A tour of Idyll" contents, S.contains "Step 1 of " first) (True, True) "contents, then the first step" in
+  let b = assertEq tried ["1 + 2 * 3", "\"hello\"", "10 - 3 < 5", "1 + 2 * 3"] "its examples, round again" in
+  assertEq (S.contains ": Grades  (grades)" grades) True "a section by name"
 
 @test fun declarationsStayForLaterEntries () =
   assertEq

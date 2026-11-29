@@ -77,6 +77,8 @@ record Rn s = {
   effectOps : StRef s (HashMap Int [(String, Int)]),
   terminating : StRef s [Int],
   hints : StRef s [Int],
+  -- the definitions marked `@test`, in the order they were written
+  tests : StRef s [Int],
   -- each trait's methods with a default: the method, the default's unique,
   -- and whether the method is a function; by the trait's record type
   defaults : StRef s (HashMap Int [(String, Int, Bool)]),
@@ -148,6 +150,7 @@ fun new () =
     effectOps = newRef Hm.empty,
     terminating = newRef [],
     hints = newRef [],
+    tests = newRef [],
     defaults = newRef Hm.empty,
     supers = newRef Hm.empty,
     methods = newRef Hm.empty,
@@ -1084,6 +1087,7 @@ record Program = {
   visibility : [(String, Visibility)],
   terminating : [String],
   hints : [String],
+  tests : [String],
   linear : Bool,
   body : Maybe SurfaceExpr
 }
@@ -1148,6 +1152,7 @@ fun twice (r : Rn s) (modules : [([String], SurfaceProgram)]) =
     visibility = V.map (\v -> (text (surfaceShownName a v), surfaceShownVis a v)) (surfaceFileShown a f),
     terminating = V.map text (surfaceFileTerminating a f),
     hints = V.map text (surfaceFileHints a f),
+    tests = V.map text (surfaceFileTests a f),
     linear = surfaceFileLinear a f,
     body = surfaceFileBody a f
   }
@@ -1567,6 +1572,16 @@ fun bindProgram (r : Rn s) (prog : Program) (decls : [SurfaceDecl]) : Bound ! { 
       ()
       defs
   in
+  -- the tests, in the order they are defined
+  let w2c =
+    V.foldl
+      (\acc (d : Def) ->
+        let u = H.uniqueOf d.name in
+        if V.elem (H.textOf d.name) prog.tests and not (V.elem u (getRef r.tests)) then setRef r.tests (V.pushBack (getRef r.tests) u)
+        else acc)
+      ()
+      defs
+  in
   Bound { datas = prog.datas, dataNames, effectNames, defs, natives }
 
 -- What a program says, its names bound and its `use`s taken.
@@ -1796,6 +1811,7 @@ fun namesGiven (r : Rn s) (count : Int) (first : Int) (datas : [(Int, String)]) 
                  first,
                  terminating = getRef r.terminating,
                  hints = getRef r.hints,
+                 tests = getRef r.tests,
                  supers = getRef r.supers,
                  methods = getRef r.methods,
                  linearBody,
@@ -1817,6 +1833,8 @@ fun namesGiven (r : Rn s) (count : Int) (first : Int) (datas : [(Int, String)]) 
   terminating : [Int],
   -- the definitions `@hint` offers to the search for an auto argument
   hints : [Int],
+  -- the definitions marked `@test`, which `idyll test` runs
+  tests : [Int],
   -- each trait's superclass projections and methods (see `Rn`)
   supers : HashMap Int [Int],
   methods : HashMap Int (Int, Int, Int),
@@ -1977,6 +1995,7 @@ fun renamePackageAt out (r : Rn s) (pkg : Int) (first : Int) (progs : [Program])
                  first,
                  terminating = getRef r.terminating,
                  hints = getRef r.hints,
+                 tests = getRef r.tests,
                  supers = getRef r.supers,
                  methods = getRef r.methods,
                  linearBody,
