@@ -1,11 +1,10 @@
 // Running one test: the "Test" lens above a `@test`, and "Idyll: Run Test" on
 // the one under the cursor, as Meadow's extension runs one.
 //
-// It runs the Rust driver's `idyll test` itself, as a task, rather than
-// anything of its own. So a test run from here is the same build and the same
-// output as the command line -- and whatever the runner learns to do later,
-// this does too without being told. (front/'s `Idyll`, the server, has no
-// `test` yet.)
+// It runs `idyll test` itself, as a task, rather than anything of its own. So
+// a test run from here is the same build and the same output as the command
+// line -- and whatever the runner learns to do later, this does too without
+// being told.
 
 const fs = require("fs");
 const path = require("path");
@@ -67,7 +66,7 @@ async function testFunction(target) {
   if (command && !tests) {
     return vscode.window.showErrorMessage(
       `\`${command}\` cannot run a single test: it has no \`idyll test --exact\`. ` +
-        "Install the Rust driver (scripts/install.sh), or set `idyll.driver.path` to it."
+        "Install a newer one (`meadowup install idyll`), or set `idyll.driver.path` to it."
     );
   }
 

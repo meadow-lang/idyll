@@ -4,21 +4,20 @@
 #
 #   scripts/install.sh
 #
-# There is no release build of Idyll yet, so this is how to install it: it
-# builds the toolchain and puts it on your PATH. It needs a Rust toolchain, and,
-# for front/'s compiler, Meadow (https://github.com/meadow-lang/meadow).
+# Released builds are installed with meadowup (`meadowup install idyll`); this
+# builds the toolchain from source and puts it on your PATH. It needs a Rust
+# toolchain, and Meadow (https://github.com/meadow-lang/meadow), which builds
+# Idyll and runs Idyll's programs.
 #
 # Three binaries are built, and installed in ~/.idyll/bin:
 #
-#   idyll        the driver (idyll-driver/): the REPL, and the build system
-#   idyllic      the compiler (compiler/), which checks a single file
-#   idyll-front  front/'s compiler, written in Meadow; it is also the language
-#                server the VS Code extension runs (`idyll-front lsp`)
+#   idyll        front/'s compiler, written in Meadow: the REPL, the build
+#                system, and the language server (`idyll lsp`)
+#   idyll-rust   the Rust driver (idyll-driver/), which front/ is checked
+#                against
+#   idyllic      the Rust compiler (compiler/), which checks a single file
 #
-# front/'s binary is called `Idyll` where it is built, and gets a name of its
-# own here: on Windows and macOS file names ignore case, so `Idyll` and the
-# driver's `idyll` cannot share a directory. Without `meadow` on PATH it is
-# skipped, and the other two are installed all the same.
+# Without `meadow` on PATH front/ is not built, and `idyll` is the Rust driver.
 #
 # The source is the checkout this script is in, when it is in one. Otherwise --
 # piped from curl, or asked for a `--version` -- it is cloned into
@@ -111,13 +110,13 @@ Builds the Idyll toolchain from source and installs it.
 
 Three binaries are built and installed in ~/.idyll/bin:
 
-    idyll          the driver: the REPL, and the build system
-    idyllic        the compiler
-    idyll-front    front/'s compiler, and the language server
+    idyll          the REPL, the build system and the language server
+    idyll-rust     the Rust driver
+    idyllic        the Rust compiler
 
-Building needs a Rust toolchain and takes a few minutes; idyll-front also
-needs `meadow` on PATH, and is skipped without it. CARGO_TARGET_DIR, if
-set, is where cargo builds.
+Building needs a Rust toolchain and takes a few minutes; idyll also needs
+`meadow` on PATH, without which `idyll` is the Rust driver. CARGO_TARGET_DIR,
+if set, is where cargo builds.
 
 IDYLL_HOME overrides where everything goes (default ~/.idyll).
 EOF
@@ -138,7 +137,7 @@ build_everything() {
     # three Rust workspaces build into the one target/ there, and the tests'
     # stack size is set there too. `--manifest-path` alone would not find it,
     # since cargo looks for its configuration from where it is run.
-    say "building idyll, the driver (this takes a few minutes)"
+    say "building idyll-rust, the Rust driver (this takes a few minutes)"
     (cd "$src" && cargo build --release --manifest-path idyll-driver/Cargo.toml --bin idyll) \
         || err "could not build idyll"
 
@@ -159,17 +158,22 @@ build_everything() {
             || err "front/ built, but there is no front/target/release/native/silo/Idyll"
     else
         say ""
-        say "\`meadow\` is not on PATH, so front/'s compiler (idyll-front, which is"
-        say "also the language server) is not built. Install Meadow and run this"
-        say "again for it: https://github.com/meadow-lang/meadow"
+        say "\`meadow\` is not on PATH, so front/'s compiler is not built, and"
+        say "\`idyll\` is the Rust driver, with no language server. Install Meadow"
+        say "and run this again: https://github.com/meadow-lang/meadow"
         say ""
     fi
 
     mkdir -p "$BIN_DIR"
-    install_bin "$driver" idyll
+    install_bin "$driver" idyll-rust
     install_bin "$compiler" idyllic
     if [ -n "$front" ]; then
-        install_bin "$front" idyll-front
+        install_bin "$front" idyll
+        # what an install before this one called front/'s, which the editor
+        # would still find, and take for this one
+        rm -f "$BIN_DIR/idyll-front" "$BIN_DIR/idyll-front.exe" "$BIN_DIR/idyll-front.old.exe" 2>/dev/null || true
+    else
+        install_bin "$driver" idyll
     fi
 
     if [ "$MODIFY_PATH" -eq 1 ]; then
@@ -268,10 +272,10 @@ install_extension() {
         say ""
         if [ -n "$front" ]; then
             say "Reload the editor window (Developer: Reload Window) so the language"
-            say "server restarts on the idyll-front just built."
+            say "server restarts on the idyll just built."
         else
-            say "Without idyll-front the extension only highlights; build it (with"
-            say "\`meadow\` on PATH) for the language server."
+            say "Without front/'s compiler the extension only highlights; build it"
+            say "(with \`meadow\` on PATH) for the language server."
         fi
     else
         say ""
@@ -342,7 +346,7 @@ toolchain_source() {
 # cache/), which `idyll` put there and may still want.
 uninstall() {
     removed=0
-    for name in idyll idyllic idyll-front; do
+    for name in idyll idyll-rust idyllic idyll-front; do
         # `.exe` first, for the reason `built` gives.
         for exe in .exe ""; do
             f="$BIN_DIR/$name$exe"

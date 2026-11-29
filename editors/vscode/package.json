@@ -48,13 +48,13 @@
 			"properties": {
 				"idyll.server.path": {
 					"type": "string",
-					"default": "Idyll",
-					"description": "Path to front/'s executable, `Idyll` (built by `meadow build --release` in front/, at front/target/release/native/silo/Idyll); the extension runs `Idyll lsp`. Left at `Idyll`, it is looked for, as `idyll-front` (the name scripts/install.sh installs it under) or `Idyll`, on your PATH, in $IDYLL_HOME/bin and ~/.idyll/bin, and, in a trusted workspace, at front/target/release/native/silo/Idyll in an open folder."
+					"default": "idyll",
+					"description": "Path to `idyll`, whose `idyll lsp` is the language server. Left at `idyll`, it is looked for on your PATH, in $MEADOW_HOME/bin (~/.meadow/bin, where `meadowup` installs it), in $IDYLL_HOME/bin and ~/.idyll/bin, and, in a trusted workspace, at front/target/release/native/silo/Idyll in an open folder."
 				},
 				"idyll.driver.path": {
 					"type": "string",
 					"default": "idyll",
-					"description": "Path to the Rust driver, `idyll`, which runs a test from the \"Test\" lens (`idyll test --exact`). Left at `idyll`, it is looked for on your PATH, in $IDYLL_HOME/bin and ~/.idyll/bin, where scripts/install.sh puts it."
+					"description": "Path to the `idyll` that runs a test from the \"Test\" lens (`idyll test --exact`). Left at `idyll`, it is looked for where `idyll.server.path` is."
 				},
 				"idyll.test.codeLens": {
 					"type": "boolean",

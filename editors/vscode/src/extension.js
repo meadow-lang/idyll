@@ -24,12 +24,12 @@ function start() {
   const { command: found, lsp } = pick(configured, { folders });
   // A bare name is still worth trying when nothing was found on disk: `PATH`
   // may find it through a shim that joining directory names does not.
-  const command = found || configured || "Idyll";
+  const command = found || configured || "idyll";
   if (found && !lsp) {
     window
       .showWarningMessage(
-        `\`${found}\` does not serve \`Idyll lsp\`: it is the Rust driver, or older than the ` +
-          "language server. Set `idyll.server.path` to front/'s `Idyll` for diagnostics, hover " +
+        `\`${found}\` does not serve \`idyll lsp\`: it is the Rust driver, or older than the ` +
+          "language server. Install it (`meadowup install idyll`) or set `idyll.server.path` for diagnostics, hover " +
           "and completion; syntax highlighting works without it.",
         "Open Settings"
       )
@@ -70,8 +70,8 @@ function start() {
     window
       .showErrorMessage(
         `Could not start the Idyll language server (\`${command} lsp\`): ${err.message}. ` +
-          "Set `idyll.server.path` to front/'s `Idyll` (front/target/release/native/silo/Idyll, " +
-          "built by `meadow build --release` in front/). Syntax highlighting works without it.",
+          "Install it (`meadowup install idyll`) or set `idyll.server.path` to it. Syntax highlighting " +
+          "works without it.",
         "Open Settings"
       )
       .then((choice) => {
