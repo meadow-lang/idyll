@@ -25,6 +25,9 @@ use Idyll.Syntax (parseIdyll)
 use Idyll.Layout as Layout
 use Idyll.Surface as Surface
 use Idyll.Rename as Rename
+use Idyll.Rename (PackageNames)
+use Idyll.Compiled (compiledOf)
+use Idyll.Link (linked, toLink)
 use Idyll.Scc (sccModule)
 use Idyll.Check (checkedAgainst)
 use Strata.Core as C
@@ -122,10 +125,18 @@ fun ran (program : String) (earlier : Int) prelude std =
             | Just shown -> (said ++ shown, False)
             | None -> (said ++ onCek m deps ty, False)
 
--- What running a program's expression on the CEK machine says.
+-- What running a program's expression on the CEK machine says: linked with
+-- what it depends on, as what Glade runs is.
 fun onCek m deps (ty : String) =
   runSt (\() ->
-    let c = checkedAgainst (sccModule m) False deps in
+    let grouped = sccModule m in
+    let c = checkedAgainst grouped False deps in
+    let c =
+      if V.isEmpty deps then c
+      else
+        let own = compiledOf c grouped (PackageNames.PackageNames [] [] [] [] [] [] [] []) in
+        linked c own (toLink own deps)
+    in
     let p = Cek.programOf c in
     match p.body with
     | None -> ": ${ty}"
@@ -649,6 +660,18 @@ fun enteredAll (entries : [String]) =
 
 @test fun anExpressionIsItsValueAndType () =
   assertEq (enteredAll ["1 + 2"]) ["3 : Int"] "as the Rust REPL says it"
+
+-- (the CEK machine, which a session without Meadow runs entries on, once
+-- ran them unlinked, so anything of Std was stuck)
+@test fun theCekMachineRunsWhatStdGives () =
+  let db = batchSession () in
+  let program = "use Std.Collections.List (map)\nmap (\\(n : Int) -> n + 1) (1 :: 2 :: Nil)\n" in
+  let said =
+    match preparedProgram program (preludeIn db) (\u -> stdIn db) with
+    | Ok (m, deps, _) -> onCek m deps "List Int"
+    | Err _ -> "does not parse"
+  in
+  assertEq said "2 :: 3 :: Nil : List Int" "linked with Std"
 
 @test fun anEntryWaitsForWhatItNeeds () =
   let waits = V.map (\t -> wantsMore t False) ["data V where", "f : Int -> Int", "(<+>) : Int", "x = (1 +", "y =", "let a = 1 \\", "data V where\n  A", "f x = x\n  where y = 1"] in
