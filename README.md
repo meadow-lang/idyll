@@ -72,13 +72,11 @@ on Meadow's runtimes: Glade, Meadow's bytecode, for the REPL and debug
 builds, and Silo, native code, for release builds. Idyll has no runtime
 of its own, so running a program needs `meadow` installed.
 
-The compiler in Meadow (`front/`) has just begun. It reads Idyll's tokens
-and parses programs exactly as the Rust compiler does, on every one of 791
-test programs. Renaming, type checking, the CEK reference machine and
-emitting Cut come next.
+The compiler in Meadow (`front/`) is the `idyll` you install: it builds,
+runs and tests packages, has the REPL and its tour, a formatter and a
+language server, and is checked against the Rust compiler pass by pass.
 
-Traits, more of the standard library and the tooling are still to come. The
-[roadmap](ROADMAP.md) has the detail, phase by phase.
+The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
 ## The repository
 
@@ -86,43 +84,47 @@ Traits, more of the standard library and the tooling are still to come. The
 | -------------- | ----------------------------------------------------------------------------------- |
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
-| `idyll-driver/`| The `idyll` command: the REPL, its tour, and the build system                       |
-| `front/`       | The compiler in Meadow, with Lingua; [front/README.md](front/README.md) explains it |
+| `idyll-driver/`| The Rust driver: the REPL, its tour, and the build system, which front/ follows     |
+| `front/`       | `idyll`: the compiler in Meadow, with Lingua ([front/README.md](front/README.md))   |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
 
 ## Getting started
 
-The REPL needs a Rust toolchain:
+Install Idyll with [meadowup](https://github.com/meadow-lang/meadow), which
+installs Meadow too, since Idyll's programs run on Meadow's runtimes:
 
 ```sh
-cd idyll-driver
-cargo run
+meadowup install idyll            # the stable build
+meadowup install idyll nightly    # or the nightly one
+meadowup default idyll nightly    # switch between them
 ```
 
-Type `:tour` for the guided tour, or `:help`. To check a single file, run
-the compiler from `compiler/`: `cargo run -- program.idl`. A package with an
-`Idyll.toml` is built and run by `idyll run`. The `Makefile` at the root
-builds and tests all three Rust workspaces (`make test`).
+Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
+`idyll new Hello` makes a package, and `idyll run`, `test`, `build`,
+`check`, `add`, `clean` and `fmt` work in it, as Meadow's commands do.
+`idyll help` says the rest.
 
-The Meadow compiler in `front/` needs
-[Meadow](https://github.com/meadow-lang/meadow) installed. Then
-`meadow test` runs its tests, and `meadow run . -- parse file.idl` prints a
-program's syntax tree. `compiler/idyllic/tests/front.rs` checks it against
-the Rust compiler. [front/README.md](front/README.md) explains how it works,
-pass by pass.
+**Stable and nightly.** The stable build is a rolling release, the tag
+`v0.1.0-alpha` and the release under it, replaced when the tag moves
+(`.github/workflows/release.yml`). The nightly is `master`, built daily when
+it has moved, under the tag `nightly` (`nightly.yml`). `idyll --version`
+says which: `0.1.0-alpha (day commit)` or `0.1.0-alpha-nightly (day
+commit)`. What meadow a build needs is in `release/requires`.
 
-**Building from source.** There is no release build yet, so
-`scripts/install.sh` is how to install Idyll. It builds three binaries from
-the checkout it is in and installs them in `~/.idyll/bin`: `idyll`, the
-driver; `idyllic`, the compiler; and front/'s compiler as `idyll-front`,
-which is also the language server the VS Code extension runs. front/'s
-binary is called `Idyll` where it is built, and is renamed because on
-Windows and macOS file names ignore case, so `Idyll` and `idyll` cannot
-share a directory. You need a Rust toolchain, and Meadow on your `PATH` for
-`idyll-front`, which is skipped without it; the build takes a few minutes.
-It runs on macOS, Linux, and Windows from Git Bash.
+**Working on it.** The compiler written in Meadow, `front/`, needs Meadow:
+`meadow test` runs its tests, `meadow build --release` builds it. The Rust
+implementation it is checked against, in `compiler/`, `idyll-eval/` and
+`idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root builds
+and tests all three (`make test`). [front/README.md](front/README.md)
+explains front/ pass by pass.
+
+**Building from source.** `scripts/install.sh` builds the checkout it is in
+and installs it in `~/.idyll/bin`: `idyll`, front/'s compiler; `idyll-rust`,
+the Rust driver; and `idyllic`, the Rust compiler. You need a Rust
+toolchain, and Meadow on your `PATH`, without which `idyll` is the Rust
+driver. It runs on macOS, Linux, and Windows from Git Bash.
 
 ```sh
 git clone https://github.com/meadow-lang/idyll && cd idyll
@@ -139,7 +141,7 @@ The `PATH` is edited as Meadow's installer edits it: `~/.idyll/env` adds
 `~/.bashrc`, `~/.zshrc`, `~/.bash_profile`) gets a line that sources it, under
 a marker comment, so running the script again adds nothing. On Windows the
 directory also joins the user `PATH` in the registry, which terminals other
-than Git Bash read. `--uninstall` removes the three binaries and undoes both
+than Git Bash read. `--uninstall` removes the binaries and undoes both
 edits; the rest of `~/.idyll` (shared git checkouts, the compiled Std cache)
 stays.
 

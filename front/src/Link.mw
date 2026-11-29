@@ -19,6 +19,7 @@ use Idyll.Rename (PackageNames)
 use Idyll.Elaborated (ElaboratedProgram, newElaboratedBuilder, freezeElaborated, moduleRow)
 use Idyll.Typer as Ty
 use Std.Collections.Vector as V
+use Std.String as S
 use Std.Collections.HashMap as Hm
 use Std.Maybe as M
 use Std.Maybe.Maybe.*
@@ -246,6 +247,8 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
     traits = all (\(p : Compiled) -> p.traits),
     instanceFields = all fields,
     opens = all (\(p : Compiled) -> p.opens),
+    tests = all (\(p : Compiled) -> p.tests),
+    testsWrong = S.join "" (V.map (\(p : Compiled) -> p.testsWrong) parts),
     fixities = all (\(p : Compiled) -> p.fixities)
   }
 
@@ -285,5 +288,7 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
     traits = [],
     instanceFields = [],
     opens = [],
-    fixities = []
+    fixities = [],
+    tests = [],
+    testsWrong = ""
   }

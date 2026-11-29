@@ -53,13 +53,14 @@ use Idyll.World as W
 use Strata.Core as C
 use Strata.Hir (Literal)
 use Idyll.Driver as D
+use Idyll.Project as Project
 use Idyll.Workspace (Selection)
 use Lingua (cli!)
 use Std.Fs (writeString)
 use Idyll.Format as Fmt
 use Idyll.Session as Session
 use Idyll.Server (serveServer)
-use Idyll.Prompt (runPrompt)
+use Idyll.Prompt (runPrompt, replayedTour)
 use Idyll.Agent (serveAgent)
 use Lingua.Green (dump)
 use Lingua.Diagnostic (renderAll, Diagnostic)
@@ -76,6 +77,8 @@ use Std.Maybe.Maybe.*
 -- dump of `build` or `run`, `--prelude` says it is one.
 cli! {
   pub Tool "idyll" "Idyll, built by its compiler written in Meadow"
+    version "0.1.0-alpha (dev)"
+    default repl
     options {
       offline : Flag "Never fetch a dependency: build from what is cached"
       locked : Flag "Refuse a build that would change idyll.lock"
@@ -99,7 +102,36 @@ cli! {
     | build "Build a package into Cut, which Meadow runs" { path : Maybe String "the package (here, if left out)" } with Dump, Profile, Select
     | run "Build a package and run it on Meadow; with --prelude, run each file on the CEK machine" {
         paths : [String] "the package (here, if left out); with --prelude, the files"
+        args : [String] "what the program is given" after "--"
       } with Dump, Profile, Select
+    | test "Build a package and run its `@test`s, each a `() -> ()` that fails by performing `Test`'s `fail`, one failing not stopping the rest" {
+        filter : Maybe String "only the tests whose name, `Module.test`, contains this"
+        exact : Flag "only the test whose whole name is the filter"
+        path : Option String "the package (here, if left out)" value "DIR"
+        release : Flag "Build with the release profile: native code"
+      }
+    | init "Make a package here, or at the path: an Idyll.toml and a src/Main.idl that runs" {
+        path : Maybe String "where (here, if left out)"
+        name : Option String "the package's name, rather than the directory's" value "NAME"
+        workspace : Flag "Make a workspace instead"
+      }
+    | new "Make a package in a new directory" {
+        path : String "the directory to make"
+        name : Option String "the package's name, rather than the directory's" value "NAME"
+      }
+    | add "Add a dependency to a package's manifest" {
+        what : String "a git URL, a GitHub owner/name, or a directory"
+        branch : Option String "Take this branch" value "NAME"
+        tag : Option String "Take this tag" value "NAME"
+        rev : Option String "Take this commit" value "COMMIT"
+        rename : Option String "Call it this, rather than what it calls itself" value "NAME"
+        path : Option String "the package to add it to" value "DIR"
+      }
+    | clean "Remove what a build wrote: the package's target directory" {
+        path : Maybe String "the package (here, if left out)"
+        profile : Option String "only this profile's" value "NAME"
+        dryRun : Flag "Say what would be removed, and remove nothing"
+      }
     | check "Check a package and what it depends on" { path : Maybe String "the package (here, if left out)" } with Select
     | update "Move git dependencies forward to what their references name now" {
         names : [String] "just these dependencies (every one, if none)"
@@ -116,6 +148,7 @@ cli! {
         files : [String] "the files"
         check : Flag "Change nothing: say which files are not set out, and fail if any is not"
       }
+    | replay "The REPL tour's examples, entered in turn: those that do not do as the tour says" {}
     | tokens "Each file's tokens, laid out" { files : [String] "the files" }
     | tree "Each file's lossless tree" { files : [String] "the files" }
     | parse "Each file's syntax tree, as S-expressions" { files : [String] "the files" }
@@ -138,12 +171,26 @@ fun main () =
        | Just path -> withPrelude path (\prelude -> builtDump prelude r.dump.std (M.unwrapOr "." r.path)))
   | (every, Tool.Run r) ->
       (match r.dump.prelude with
-       | None -> asTold r.profile (\told -> D.runCommand every.offline every.locked told (selection r.select) (V.get r.paths 0))
+       | None -> asTold r.profile (\told -> D.runCommand every.offline every.locked told (selection r.select) (V.get r.paths 0) r.args)
        | Just path -> withPrelude path (\prelude -> eachAgainstStd prelude r.dump.std r.paths ran ranAgainst))
+  | (every, Tool.Test r) -> D.testCommand every.offline every.locked r.release r.filter r.exact r.path
+  | (_, Tool.Init r) -> Project.initCommand (M.unwrapOr "." r.path) r.name r.workspace
+  | (_, Tool.New r) -> Project.newCommand r.path r.name
+  | (every, Tool.Add r) -> Project.addCommand every.offline r.what r.branch r.tag r.rev r.rename (M.unwrapOr "." r.path)
+  | (_, Tool.Clean r) -> Project.cleanCommand (M.unwrapOr "." r.path) r.profile r.dryRun
   | (every, Tool.Check r) -> D.checkCommand every.offline every.locked (selection r.select) r.path
   | (every, Tool.Update r) -> D.updateCommand r.names r.dryRun
   | (every, Tool.Lsp _) -> serveServer ()
   | (every, Tool.Repl) -> runPrompt ()
+  | (_, Tool.Replay) ->
+      (match replayedTour () with
+       | [] -> writeOutput "every example does what the tour says
+"
+       | wrong ->
+           let w = writeOutput (S.join "
+" wrong ++ "
+") in
+           exit 1)
   | (every, Tool.Agent) -> serveAgent ()
   | (every, Tool.Fmt r) -> if V.foldl (\ok f -> fmtFile r.check f and ok) True r.files then () else exit 1
   | (every, Tool.Tokens r) -> V.foldl (\u f -> each f dumpTokens) () r.files

@@ -109,8 +109,16 @@ use Idyll.Fixity (Declared)
   opens : [OpensEntry],
   -- the fixities its own files declare, which hold in the packages that
   -- depend on it (see `Fixity`)
-  fixities : [Declared]
+  fixities : [Declared],
+  -- its `@test`s, which `idyll test` links into one program; and, if one is
+  -- no test, what is wrong with it, drawn
+  tests : [TestEntry],
+  testsWrong : String
 }
+
+-- A `@test`: its unique, its name, and whether it is `() -> ()`.
+@derive(Reflect)
+@pub data TestEntry = TestEntry Int String Bool
 
 -- A constructor's fields a type may read off a known instance.
 @derive(Reflect)

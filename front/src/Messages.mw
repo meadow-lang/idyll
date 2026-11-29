@@ -207,6 +207,9 @@ fun worded (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diag
           (withLabel at "resuming runs the rest of the handled computation, which has the effects ${ty 0}" (errorAt at "resuming this ${word 0} handler does what its clauses may not"))
       else if kind == "AmbiguousHandler" then withLabel at "the handled computation has the effects ${ty 0}" (errorAt at "which ${word 0}?")
       else if kind == "BadSeq" then withLabel at (word 1) (errorAt at "${word 0} cannot be built with #[..]")
+      else if kind == "TestType" then
+        withNote "a test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff"
+          (withLabel at "${word 0} is ${ty 0}" (errorAt at "a test has the wrong type"))
       else if kind == "MainType" then
         withNote "main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff"
           (withLabel at "main is ${ty 0}" (errorAt at "main has the wrong type"))

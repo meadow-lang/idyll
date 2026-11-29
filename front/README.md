@@ -39,17 +39,65 @@ then.
 ## How it is run
 
 `front/` is a Meadow package (`Meadow.toml`). Its executable, `Idyll`, is
-Idyll's command line, as the Rust driver's `idyll` is, on a package (a
-directory with an `Idyll.toml` and a `src/`):
+Idyll's command line, installed as `idyll`, on a package (a directory with
+an `Idyll.toml` and a `src/`):
 
 ```sh
-cd examples/hello
-../../front/target/release/native/silo/Idyll run           # build it, and run it on Glade
-../../front/target/release/native/silo/Idyll run --release # on Silo, as native code
-../../front/target/release/native/silo/Idyll build         # build it into Cut, and say where it is
-../../front/target/release/native/silo/Idyll check         # check it and what it depends on
-../../front/target/release/native/silo/Idyll help
+idyll                 # no command: the REPL, with `:tour`
+idyll new Hello       # a package in a new directory (`idyll init` here)
+cd Hello
+idyll run             # build it, and run it on Glade
+idyll run --release   # on Silo, as native code
+idyll run -- in.txt   # what follows `--` is the program's
+idyll build           # build it into Cut, and say where it is
+idyll test [FILTER]   # run its `@test`s
+idyll check           # check it and what it depends on
+idyll add owner/name  # a dependency, from GitHub, a URL or a directory
+idyll clean           # remove its `target`
+idyll fmt FILE..      # set files out
+idyll help
 ```
+
+The commands are Meadow's (`meadow help`), but for those about bytecode
+(`exec`, `link`, `dis`) and its debugger (`dap`), which Idyll does not
+have. `idyll lsp`, `repl` and `agent` serve an editor, a prompt and an
+agent.
+
+Programs run on Meadow, so `idyll` needs a `meadow`: `IDYLL_MEADOW`, else
+the one `meadowup` names in `idyll.meadow` beside `idyll`, else
+`$MEADOW_HOME/bin`, else the one on the `PATH` (`Driver.meadowExe`).
+
+**`test`.** Each part records its `@test`s as it is compiled, and whether
+each is one, `() -> ()` with at most the runtime's effects
+(`Check.testsChecked`; what is wrong with one is drawn then, and said only
+by `idyll test`). `idyll test` builds into `target/test`
+(`target/testRelease` with `--release`), so that no other build writes
+over the program of tests while they run, and its link writes `Std.Test`'s
+runner as the root package's body, in place of its `main` (`testsBody`).
+Every definition there is named by its unique, which linking puts in its
+slot. Each test then runs in a process of its own, eight at a time, as
+`meadow test` runs Meadow's. (The link may read only what the build wrote,
+which is why the runner is made from what each part compiled to rather
+than by checking the sources again.)
+
+**`new`, `init`, `add`, `clean`** are `Project.mw`, the Rust driver's
+`init.rs`, `add.rs` and `clean.rs`, with the same messages.
+
+**The tour.** `:tour` in the REPL is the Rust REPL's tour, written out into
+`Tour.mw` by `cargo test --bin idyll write_tour -- --ignored` in
+`idyll-driver/`; `the_tour_is_written_out` fails while the file is behind.
+Every example is replayed in both REPLs: front/'s by `idyll replay`, which
+the comparison test `front_takes_the_tour` runs (natively, since
+`meadow test` runs on Glade, where the replay takes many minutes).
+
+**Entries.** An entry of one line is entered as it parses, unless it is a
+signature, has a bracket open, or ends in `where`, `=`, `->` or the like;
+one of several lines, by an empty line: the Rust REPL's rule
+(`Prompt.wantsMore`). The session is checked as one program, so an entry
+can change what an earlier one means (a `use` of a name the session has
+declared). Such an entry is refused, with what then fails drawn against
+the session. The Rust REPL, which compiles an entry at a time, keeps the
+earlier meaning instead.
 
 The command line is one `cli!` (Lingua's command line) in `Main.mw`: these
 commands, and the passes' dumps below, theirs a named group of options

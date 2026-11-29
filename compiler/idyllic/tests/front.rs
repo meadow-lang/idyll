@@ -1098,7 +1098,83 @@ fn front_builds_with_a_git_dependency() {
     assert!(std::fs::read_to_string(app.join("idyll.lock")).unwrap().contains("version = \"1.1.0\""));
     let (said, ok) = run(&["run"]);
     assert!(ok && said.ends_with("two\n"), "{said}");
+    // `idyll add` of a repository takes its newest release, and locks it
+    std::fs::write(app.join("Idyll.toml"), "[package]\nname = \"App\"\n").unwrap();
+    let _ = std::fs::remove_file(app.join("idyll.lock"));
+    let (said, ok) = run(&["add", &url]);
+    assert!(ok && said.contains("Adding Json v1.1.0 to dependencies"), "{said}");
+    let manifest = std::fs::read_to_string(app.join("Idyll.toml")).unwrap();
+    assert!(manifest.contains(&format!("Json = {{ git = \"{url}\", version = \"1.1.0\" }}")), "{manifest}");
+    assert!(std::fs::read_to_string(app.join("idyll.lock")).unwrap().contains("name = \"Json\""));
+    let (said, ok) = run(&["run"]);
+    assert!(ok && said.ends_with("two\n"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `idyll new`, `test`, `run -- ARGS`, `add` of a directory and `clean`, as
+/// the Rust driver's: a test that stops by an error of its own fails alone,
+/// one that is not `() -> ()` is drawn where it is, and the tests run in the
+/// order of their modules.
+#[test]
+fn front_makes_and_tests_a_package() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("idyll-front-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("a directory");
+    let (said, ok) = front_tool(&exe, &root, &["new", "Tried"]);
+    assert!(ok && said.contains("created package `Tried`"), "{said}");
+    let app = root.join("Tried");
+    let (said, ok) = front_tool(&exe, &root, &["new", "Tried"]);
+    assert!(!ok && said.contains("already exists"), "{said}");
+    let (said, ok) = front_tool(&exe, &root, &["new", "not-a-name", "--name", "not-a-name"]);
+    assert!(!ok && said.contains("is not a usable package name"), "{said}");
+    std::fs::write(app.join("src/Main.idl"), "use Std.Test (assert)\n\n@test\nfirst : () -> () ! Eff\nfirst () = assert True \"a\"\n\n@test\nboom : () -> () ! Eff\nboom () = putStrLn (showInt (1 / 0))\n\nmain : () -> () ! Eff\nmain () = putStrLn (Std.Maybe.withDefault \"none\" (Std.Process.arg 0))\n").unwrap();
+    std::fs::write(app.join("src/Zed.idl"), "use Std.Test (assert)\n\n@test\nzed : () -> () ! Eff\nzed () = assert False \"zed fails\"\n").unwrap();
+    std::fs::write(app.join("src/Alpha.idl"), "use Std.Test (assert)\n\n@test\nalpha : () -> () ! Eff\nalpha () = assert True \"x\"\n").unwrap();
+    let (said, ok) = front_tool(&exe, &app, &["run", "--", "given"]);
+    assert!(ok && said.ends_with("given\n"), "{said}");
+    let (said, ok) = front_tool(&exe, &app, &["test"]);
+    let wanted = "running 4 tests\ntest first ... ok\ntest boom ... FAILED\ntest Alpha.alpha ... ok\ntest Zed.zed ... FAILED\n\nfailures:\n\n---- boom ----\ndivision by zero\n\n---- Zed.zed ----\nzed fails\n\ntest result: FAILED. 2 passed; 2 failed\n";
+    assert!(!ok && said.contains(wanted), "{said}");
+    let (said, ok) = front_tool(&exe, &app, &["test", "alpha"]);
+    assert!(ok && said.contains("1 passed; 0 failed"), "{said}");
+    let (said, ok) = front_tool(&exe, &app, &["test", "Zed.zed", "--exact", "--release"]);
+    assert!(!ok && said.contains("running 1 test\n") && said.contains("zed fails"), "{said}");
+    std::fs::write(app.join("src/Zed.idl"), "@test\nbad : Int\nbad = 1\n").unwrap();
+    let (said, ok) = front_tool(&exe, &app, &["build"]);
+    assert!(ok, "only `test` minds: {said}");
+    let (said, ok) = front_tool(&exe, &app, &["test"]);
+    assert!(!ok && said.contains("a test has the wrong type") && said.contains("bad is Int") && said.contains("Zed.idl:3:1"), "{said}");
+    // a dependency by directory, and then `clean`
+    let util = root.join("util");
+    std::fs::create_dir_all(util.join("src")).expect("a directory");
+    std::fs::write(util.join("Idyll.toml"), "[package]\nname = \"Util\"\nversion = \"0.2.0\"\n").unwrap();
+    std::fs::write(util.join("src/Lib.idl"), "@pub\nanswer : Int\nanswer = 42\n").unwrap();
+    let (said, ok) = front_tool(&exe, &app, &["add", "../util"]);
+    assert!(ok && said.contains("Adding Util v0.2.0 to dependencies"), "{said}");
+    let (said, ok) = front_tool(&exe, &app, &["add", "../util"]);
+    assert!(ok && said.contains("Util is already a dependency"), "{said}");
+    let (said, ok) = front_tool(&exe, &app, &["clean", "--dry-run"]);
+    assert!(ok && said.contains("Would remove") && app.join("target").is_dir(), "{said}");
+    let (said, ok) = front_tool(&exe, &app, &["clean"]);
+    assert!(ok && said.contains("Removed") && !app.join("target").exists(), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The tour in front/'s REPL: every example entered in turn does what the
+/// tour says (`Prompt.replayedTour`), as the Rust REPL's tests hold the same
+/// tour to.
+#[test]
+fn front_takes_the_tour() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to replay with");
+        return;
+    };
+    let (said, ok) = front_tool(&exe, &repo(), &["replay"]);
+    assert!(ok && said.contains("every example does what the tour says"), "{said}");
 }
 
 /// Every example package run by front/'s own `idyll run` (on Silo where its

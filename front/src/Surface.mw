@@ -62,6 +62,7 @@ use Std.Result.Result.*
       shown : [Shown],
       terminating : [Name],
       hints : [Name],
+      tests : [Name],
       linear : Bool,
       body : Maybe Expr,
       modules : [Module]
@@ -2654,6 +2655,7 @@ record Parts = {
   shown : [SurfaceShown],
   terminating : [SurfaceName],
   hints : [SurfaceName],
+  tests : [SurfaceName],
   linear : Bool,
   body : Maybe SurfaceExpr,
   modules : [SurfaceModule]
@@ -2726,6 +2728,7 @@ fun fileOf out (table : [(String, Fixity)]) (root : Syn) (raw : [IdyllEntry]) (n
                         shown = (match a.vis with | Just v -> V.pushBack p.shown (newSurfaceShown out im (declared out d) v) | None -> p.shown),
                         terminating = if a.terminating then V.pushBack p.terminating (declared out d) else p.terminating,
                         hints = if a.hint then V.pushBack p.hints (declared out d) else p.hints,
+                        tests = if a.test then V.pushBack p.tests (declared out d) else p.tests,
                         decls = V.pushBack p.decls d
                       }
                   | Item.Use u -> { p | uses = V.pushBack p.uses u }
@@ -2753,10 +2756,10 @@ fun fileOf out (table : [(String, Fixity)]) (root : Syn) (raw : [IdyllEntry]) (n
                              in
                              p)
                   | Item.Nothing -> p)))
-      (Parts { uses = [], datas = [], effects = [], decls = [], shown = [], terminating = [], hints = [], linear = False, body = None, modules = [] })
+      (Parts { uses = [], datas = [], effects = [], decls = [], shown = [], terminating = [], hints = [], tests = [], linear = False, body = None, modules = [] })
       (V.range 0 n)
   in
-  newSurfaceFile out m parts.uses parts.datas parts.effects parts.decls parts.shown parts.terminating parts.hints parts.linear parts.body parts.modules
+  newSurfaceFile out m parts.uses parts.datas parts.effects parts.decls parts.shown parts.terminating parts.hints parts.tests parts.linear parts.body parts.modules
 
 -- --- writing a program out ---------------------------------------------------------
 

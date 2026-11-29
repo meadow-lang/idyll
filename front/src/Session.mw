@@ -55,6 +55,9 @@ database! {
     | input proving (unit : Int) : Maybe Proof
     -- whether a prompt says how long each entry took (`Prompt`'s `:time`)
     | input timing (unit : Int) : Bool
+    -- which step of the tour a prompt is showing, -1 for none, and how many
+    -- of its examples `:try` has offered (`Prompt`'s `:tour`)
+    | input tour (unit : Int) : (Int, Int)
     -- the last entry, and the declarations it was entered after (`:ir`)
     | input last (unit : Int) : (String, String)
     -- the package a file is a module of, if it is one (`Server`'s `opened`)
