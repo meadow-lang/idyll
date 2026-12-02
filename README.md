@@ -96,10 +96,25 @@ Install Idyll with [meadowup](https://github.com/meadow-lang/meadow), which
 installs Meadow too, since Idyll's programs run on Meadow's runtimes:
 
 ```sh
+meadowup install idyll nightly    # the nightly build
 meadowup install idyll            # the stable build
-meadowup install idyll nightly    # or the nightly one
 meadowup default idyll nightly    # switch between them
+meadowup list                     # what is installed, and the defaults
+meadowup update idyll             # move the default to the newest of its channel
+meadowup tui                      # or do all of it in a terminal UI
 ```
+
+Until the first stable release is published, only the nightly can be
+installed; plain `meadowup install idyll` says no release has been published.
+
+Each build is a toolchain, named from its release:
+`nightly-<day>-<commit>` or `stable-0.1.0-alpha-<day>-<commit>`.
+`install` keeps the builds already there, side by side, and
+`meadowup default idyll <toolchain>` picks one; `update` replaces the default
+with the newest build of its channel. When a build needs a newer Meadow than
+any installed, meadowup fetches one beside the others. Idyll's own caches
+(compiled Std, fetched git dependencies) live in `~/.idyll`, or
+`$IDYLL_HOME`, shared by every toolchain.
 
 Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
 `idyll new Hello` makes a package, and `idyll run`, `test`, `build`,
