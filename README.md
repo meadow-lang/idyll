@@ -96,16 +96,13 @@ Install Idyll with [meadowup](https://github.com/meadow-lang/meadow), which
 installs Meadow too, since Idyll's programs run on Meadow's runtimes:
 
 ```sh
-meadowup install idyll nightly    # the nightly build
 meadowup install idyll            # the stable build
+meadowup install idyll nightly    # or the nightly one
 meadowup default idyll nightly    # switch between them
 meadowup list                     # what is installed, and the defaults
 meadowup update idyll             # move the default to the newest of its channel
 meadowup tui                      # or do all of it in a terminal UI
 ```
-
-Until the first stable release is published, only the nightly can be
-installed; plain `meadowup install idyll` says no release has been published.
 
 Each build is a toolchain, named from its release:
 `nightly-<day>-<commit>` or `stable-0.1.0-alpha-<day>-<commit>`.
