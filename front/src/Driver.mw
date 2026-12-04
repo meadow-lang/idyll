@@ -379,6 +379,18 @@ fun stdDir () : String ! { Process | e } =
   in
   Path.join (Path.join home "std") (show stdHash)
 
+-- Whether `dir` is where this compiler writes Std out (`stdDir`): a file
+-- under it is Std's own, as this compiler holds it and has compiled it,
+-- which an editor opens by going to a definition Std gives.
+@pub fun isStdDir (dir : String) : Bool ! { Process | e } = sameDir dir (stdDir ())
+
+-- Two spellings of a directory, alike but for case, slashes and a slash at
+-- the end (Windows's paths, as an editor and `stdDir` each write them).
+fun sameDir (a : String) (b : String) : Bool =
+  let plain = \p -> S.trimEnd (S.join "/" (S.split "\\" (S.toLower p))) in
+  let bare = \p -> if S.endsWith "/" p then S.take p (S.byteLength p - 1) else p in
+  bare (plain a) == bare (plain b)
+
 -- A hash of the Std this program holds.
 def stdHash : Int =
   V.foldl (\h m -> V.foldl (\h2 i -> (h2 * 31 + toInt (stringByteAt (snd m) i)) % 1000000007) h (V.range 0 (stringByteLength (snd m)))) 17 stdModules

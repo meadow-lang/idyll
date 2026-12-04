@@ -1244,20 +1244,25 @@ So far the server:
   need (`Lower.cutTextOwn`);
 - formats a file as `Idyll fmt` does.
 
-**One check an edit.** Hover, going to a definition, references and the
-inlay hints are lookups in one query, `analysis` (`Session.Analysis`): the
-file renamed in its package and checked once, keeping every name with its
-uniques, spelling and place, the type of every one of the program's own
-terms with its place, what the names the file uses are declared to be, and
-the binders' hints. The checker keeps the terms' types when asked
+**One check an edit.** Everything the server says of a file comes from one
+query, `analysis` (`Session.Analysis`): the file renamed in its package and
+checked once, keeping every name with its uniques, spelling and place, the
+type of every one of the program's own terms with its place, what the names
+the file uses are declared to be, the binders' hints, and the file's
+diagnostics, colours, outline and every declaration with its type. The
+`problems`, `resolved` and `symbols` queries read their part of it, and
+completion takes the declarations from it, checking again only to find the
+variables in scope at the cursor. The checker keeps the terms' types when asked
 (`Check.checkedForEditor`, Idyll's own `Front.typing`). It keeps them only
 while it checks the program's own top-level groups and expression, since
 the prelude's are checked with them and have places in the prelude's text.
 A type is shown with what its metavariables were solved with, as a
 mismatch's are (`Messages.solvedIn`). Why: each hover used to rename and
 check the package again, once for each thing it said, up to three renames
-and two checks a hover (half a second to a second); now an edit costs one
-check, the first time it is asked about, and a hover nothing. Meadow's
+and two checks a hover (half a second to a second); and diagnostics,
+colours and the outline each checked it again too, the outline on every
+request. Now an edit costs one check, the first time it is asked about,
+and everything after it nothing. Meadow's
 server is built the same way: one compile an edit, then lookups by
 position in what it built (its `Analysis`).
 
@@ -1271,6 +1276,21 @@ and writes it there. The salt is the compiler's (`Driver.editorStdFile`:
 its prelude, Std and sources), so a compiler built from other sources
 never reads another's, and writing one removes the others beside it. A
 start is then a second and a half to the first diagnostics, not thirty.
+The server makes `std/<hash>/` itself before writing there: a compiler whose
+Std no build has written out yet has none, and the write used to fail
+unsaid, so that every start compiled Std again.
+
+**A file of Std.** Going to a definition Std gives opens Std's module as
+this compiler writes it out, under `std/<hash>/src` (`Driver.stdModuleFile`).
+That directory has an `Idyll.toml` naming the package Std, so such a file
+used to be checked as a module of all of Std, every module renamed and
+checked again, once for each query: a minute and more before anything was
+said of it. A file there (`Driver.isStdDir`) is now checked alone, as
+Meadow's server checks a module of its Std, against Std compiled, which an
+earlier run kept: its package is called `Std#`, not Std, so its
+`use Std.` names are Std's, compiled. Std's modules use nothing of each
+other's that is not `@pub`, which is all another package sees. Opening
+`Maybe.idl` then takes half a second, and `Json.idl` three.
 
 What is wrong is said as the Rust checker says it (`Messages.mw`): where
 the checker reports an error, it keeps what
