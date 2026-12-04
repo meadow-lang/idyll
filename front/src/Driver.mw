@@ -384,12 +384,15 @@ fun stdDir () : String ! { Process | e } =
 -- which an editor opens by going to a definition Std gives.
 @pub fun isStdDir (dir : String) : Bool ! { Process | e } = sameDir dir (stdDir ())
 
--- Two spellings of a directory, alike but for case, slashes and a slash at
--- the end (Windows's paths, as an editor and `stdDir` each write them).
-fun sameDir (a : String) (b : String) : Bool =
-  let plain = \p -> S.trimEnd (S.join "/" (S.split "\\" (S.toLower p))) in
-  let bare = \p -> if S.endsWith "/" p then S.take p (S.byteLength p - 1) else p in
-  bare (plain a) == bare (plain b)
+-- Two spellings of a directory, alike but for slashes, `.`, `..` and a slash
+-- at the end (`Path.normalize`), and, of a path with a drive (Windows's),
+-- case, as an editor and `stdDir` each write them.
+@pub fun sameDir (a : String) (b : String) : Bool =
+  let plain = \p ->
+    let n = Path.normalize (S.trimEnd p) in
+    if S.byteLength n >= 2 and toInt (stringByteAt n 1) == 58 then S.toLower n else n
+  in
+  plain a == plain b
 
 -- A hash of the Std this program holds.
 def stdHash : Int =
