@@ -21,7 +21,7 @@ use Idyll.Rename (PackageNames, Exported, TypeGiven, Member)
 use Strata.Hir (Visibility)
 use Idyll.Rename as Rename
 use Idyll.Scc (sccModule)
-use Idyll.Check (checkedAgainst, checkedWanting, checkedForEditor)
+use Idyll.Check (Checked, checkedAgainst, checkedWanting, checkedForEditor)
 use Strata.Eval (quote)
 use Idyll.Elab (goalNamed)
 use Strata.Tc (Tc, CtorInfo, ctorInfo)
@@ -78,8 +78,7 @@ database! {
         (match stdOf (queryPrelude 0) with | Ok (ns, c) -> StdBuilt.Built ns c | Err why -> StdBuilt.Failed why)
     -- whether a server has read back what it kept of Std (`stdKept`)
     | input stdRead (unit : Int) : Bool
-    | query problems (file : Int) : [Diagnostic] =
-        problemsIn (querySource file) (M.map (\pc -> (pc, \u -> queryDependencies file)) (queryPackage file)) (queryPrelude 0) (\u -> queryStd 0)
+    | query problems (file : Int) : [Diagnostic] = (\(a : Analysis) -> a.problems) (queryAnalysis file)
     | query formatted (file : Int) : String = formattedOf (querySource file)
     -- one rename and one check of a file, for an editor (`Analysis`): what
     -- a hover, going to a definition, finding references and the inlay
@@ -97,8 +96,9 @@ database! {
     | query cutShown (file : Int) : String =
         irIn (querySource file) (M.map (\pc -> (pc, \u -> queryDependencies file)) (queryPackage file)) (queryPrelude 0) (\u -> queryStd 0) "cut"
     -- what each name in a file is, for an editor's colours (`Server`)
-    | query resolved (file : Int) : [(Int, String)] =
-        resolvedIn (querySource file) (M.map (\pc -> (pc, \u -> queryDependencies file)) (queryPackage file)) (queryPrelude 0) (\u -> queryStd 0)
+    | query resolved (file : Int) : [(Int, String)] = (\(a : Analysis) -> a.colours) (queryAnalysis file)
+    -- a file's own declarations, for an editor's outline (`Server`)
+    | query symbols (file : Int) : [(String, String, Meta)] = (\(a : Analysis) -> a.symbols) (queryAnalysis file)
     -- what the prompt's declarations and the prelude declare, each its name,
     -- its type and its type shown: what the finder searches, kept until a
     -- declaration is entered
@@ -237,21 +237,9 @@ fun prepared (text : String) (prelude : Result [Diagnostic] SurfaceProgram) (std
 
 -- What is wrong with a file: checked as a module of its package, if it is
 -- one, with the package's other modules; else as a lone program.
+-- (`Analysis.problems`)
 @pub fun problemsIn (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : [Diagnostic] ! e =
-  match package with
-  | None -> problemsOf text prelude std
-  | Just _ ->
-      let (ready, base) = preparedFor text package prelude std in
-      let mine = \(d : Diagnostic) -> match whereAt d with | Meta.Meta a b -> (a >= base and a <= base + S.byteLength text) or (a == 0 and b == 0) in
-      let back = \(ds : [Diagnostic]) -> V.map (\d -> shiftedBack d base) (V.filter mine ds) in
-      match ready with
-      | Err ds -> back ds
-      | Ok (m, deps, renaming) ->
-          if not (V.isEmpty renaming) then back renaming
-          else
-            back (runSt (\() ->
-              let c = checkedAgainst (sccModule m) False deps in
-              diagnosticsIn c.tc m.linearBody))
+  (\(a : Analysis) -> a.problems) (analysisIn text package prelude std)
 
 -- A file ready to check, as `prepared` makes a lone program ready: as a
 -- module of its package, if it is one, and where its places start in the
@@ -547,20 +535,60 @@ fun innermostAt (os : [(Int, Meta)]) (at : Int) : Maybe (Int, Meta) =
   -- each binder with no type written: the byte after its name, and its type
   hints : [(Int, String)],
   -- what the metavariables were solved with, which a type is shown through
-  solutions : [Maybe Core]
+  solutions : [Maybe Core],
+  -- what is wrong with the file (the file's places), what each name in it
+  -- is (`resolvedIn`), and its own declarations (`symbolsInPackage`): from
+  -- the same check, so that an edit is checked once, not once for each
+  problems : [Diagnostic],
+  colours : [(Int, String)],
+  symbols : [(String, String, Meta)],
+  -- every name the checker declared, its unique, name and type shown
+  -- (`declaredInPackage`'s): what completion offers
+  everything : [(Int, String, String)]
 }
 
 def noAnalysis : Analysis =
-  Analysis { base = 0, first = 0, clean = False, linear = False, named = [], types = [], declared = [], hints = [], solutions = [] }
+  Analysis { base = 0, first = 0, clean = False, linear = False, named = [], types = [], declared = [], hints = [], solutions = [], problems = [], colours = [], symbols = [], everything = [] }
 
+-- Everything an editor asks of a file, from one rename and one check of
+-- it: what a hover, going to a definition, finding references, the inlay
+-- hints, the diagnostics, the colours and the outline look up.
 @pub fun analysisIn (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : Analysis ! e =
   let (ready, base) = preparedFor text package prelude std in
+  -- (a lone program's diagnostics are all its own; a package's, those in
+  -- this file, as the file's places)
+  let mine = \(d : Diagnostic) -> match whereAt d with | Meta.Meta a b -> (a >= base and a <= base + S.byteLength text) or (a == 0 and b == 0) in
+  let back = \(ds : [Diagnostic]) -> match package with | None -> ds | Just _ -> V.map (\d -> shiftedBack d base) (V.filter mine ds) in
   match ready with
-  | Err _ -> noAnalysis
+  | Err ds ->
+      Analysis { base = 0, first = 0, clean = False, linear = False, named = [], types = [], declared = [], hints = [], solutions = [], problems = back ds, colours = [], symbols = [], everything = [] }
   | Ok (m, deps, renaming) ->
       runSt (\() ->
         let c = checkedForEditor (sccModule m) deps in
         let tc = c.tc in
+        let problems =
+          if not (V.isEmpty renaming) then back renaming
+          else
+            match package with
+            | Just _ -> back (diagnosticsIn tc m.linearBody)
+            | None ->
+                V.append
+                  (diagnosticsIn tc m.linearBody)
+                  (V.map (\k -> warningAt nowhere "this compiler cannot check this yet: ${k}") (distinct (St.getRef tc.unsupported)))
+        in
+        let shownDeclared = V.map (\d -> match d with | (u, name, ty) -> (u, name, C.shown m.linearBody ty)) (St.getRef tc.declared) in
+        let colours = coloursOf text base m c deps shownDeclared in
+        let ownPlaces = V.concatMap (\o -> if inFile (snd o) base text then [(fst o, metaBack (snd o) base)] else []) (ownOccurrences m) in
+        let symbols =
+          V.concatMap
+            (\d ->
+              match d with
+              | (u, name, ty) ->
+                  (match V.head (sortedPlaces (V.concatMap (\o -> if fst o == u then [snd o] else []) ownPlaces)) with
+                   | Just place -> (if u >= m.first and not (S.startsWith "#" name) then [(name, kindOf ty, place)] else [])
+                   | None -> []))
+            shownDeclared
+        in
         let named = Rename.programNamed m in
         let here = V.filter (\o -> match o with | (_, _, p) -> inFile p base text) named in
         let usedHere = V.foldl (\acc o -> match o with | (us, _, _) -> V.foldl (\a u -> Hm.insert u True a) acc us) Hm.empty here in
@@ -578,7 +606,7 @@ def noAnalysis : Analysis =
                    | None -> []))
             (St.getRef tc.binders)
         in
-        Analysis { base, first = m.first, clean = V.isEmpty renaming, linear = m.linearBody, named, types, declared, hints, solutions = solutionsOf tc })
+        Analysis { base, first = m.first, clean = V.isEmpty renaming, linear = m.linearBody, named, types, declared, hints, solutions = solutionsOf tc, problems, colours, symbols, everything = shownDeclared })
 
 -- A type, as an analysis shows it: what was solved since put in.
 fun shownIn (a : Analysis) (ty : Core) : String = C.shown a.linear (solvedIn a.solutions ty)
@@ -719,20 +747,7 @@ fun inFile (m : Meta) (base : Int) (text : String) : Bool =
 -- The same, of a file in its package, if it is in one: its own
 -- declarations, not its package's other modules'.
 @pub fun symbolsInPackage (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : [(String, String, Meta)] ! e =
-  let (ready, base) = preparedFor text package prelude std in
-  match ready with
-  | Ok (m, deps, renaming) ->
-      let own = V.concatMap (\o -> if inFile (snd o) base text then [(fst o, metaBack (snd o) base)] else []) (ownOccurrences m) in
-      let declared = (match declaredInPackage text package prelude std with | (ds, _) -> ds) in
-      V.concatMap
-        (\d ->
-          match d with
-          | (u, name, ty) ->
-              (match V.head (sortedPlaces (V.concatMap (\o -> if fst o == u then [snd o] else []) own)) with
-               | Just place -> (if u >= m.first and not (S.startsWith "#" name) then [(name, kindOf ty, place)] else [])
-               | None -> []))
-        declared
-  | Err _ -> []
+  (\(a : Analysis) -> a.symbols) (analysisIn text package prelude std)
 
 -- What each name of `text` is, where the checker knows: the byte its
 -- occurrence starts at, and `type`, `enumMember`, `function`, `variable`,
@@ -743,39 +758,35 @@ fun inFile (m : Meta) (base : Int) (text : String) : Bool =
 -- what the token is. A `use` says what it names: its module, its alias, and the names
 -- it brings in, which are what they are where the file uses them.
 @pub fun resolvedIn (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : [(Int, String)] ! e =
-  let (ready, base) = preparedFor text package prelude std in
-  match ready with
-  | Ok (m, deps, _) ->
+  (\(a : Analysis) -> a.colours) (analysisIn text package prelude std)
+
+-- `resolvedIn`, from the file's check (`c`, `ds` its declarations shown).
+fun coloursOf (text : String) (base : Int) (m : Rename.Renamed) (c : Checked s) (deps : [Compiled]) (ds : [(Int, String, String)]) : [(Int, String)] ! { St s | e } =
       -- what each unique is: a data type or an effect is a type, a
       -- constructor a constructor, an operation a function, and anything
       -- else what its type makes it -- the checker's declarations, and each
       -- dependency's. (A constructor is declared under its type's unique, as
       -- `Choice.Rock`, so it is not read off the declarations.)
-      let (declared, kinds, ctorNames) =
-        runSt (\() ->
-          let c = checkedAgainst (sccModule m) False deps in
-          let ds = V.map (\d -> match d with | (u, name, ty) -> (u, name, C.shown m.linearBody ty)) (St.getRef c.tc.declared) in
-          let fromDeps =
-            V.concatMap
-              (\d -> match d with | (cp : Compiled) -> V.map (\k -> match k with | Constant.Constant u name ty _ _ -> (u, name, C.shown m.linearBody ty)) cp.constants)
-              deps
-          in
-          let typed =
-            V.foldl
-              (\acc d -> match d with | (u, name, ty) -> if S.contains "." name then acc else Hm.insert u (nameKind name ty) acc)
-              Hm.empty
-              (V.append fromDeps ds)
-          in
-          let tagged = \acc us k -> V.foldl (\a u -> Hm.insert u k a) acc us in
-          let ks =
-            tagged
-              (tagged (tagged (tagged typed (Hm.keys (St.getRef c.tc.datas)) "type") (Hm.keys (St.getRef c.tc.effects)) "type")
-                 (Hm.keys (St.getRef c.tc.ctors)) "enumMember")
-              (Hm.keys (St.getRef c.tc.ops)) "function"
-          in
-          let names = V.map (\i -> match i with | CtorInfo.CtorInfo n _ _ _ _ -> n) (Hm.values (St.getRef c.tc.ctors)) in
-          (ds, ks, names))
+      let fromDeps =
+        V.concatMap
+          (\d -> match d with | (cp : Compiled) -> V.map (\k -> match k with | Constant.Constant u name ty _ _ -> (u, name, C.shown m.linearBody ty)) cp.constants)
+          deps
       in
+      let typed =
+        V.foldl
+          (\acc d -> match d with | (u, name, ty) -> if S.contains "." name then acc else Hm.insert u (nameKind name ty) acc)
+          Hm.empty
+          (V.append fromDeps ds)
+      in
+      let tagged = \acc us k -> V.foldl (\a u -> Hm.insert u k a) acc us in
+      let kinds =
+        tagged
+          (tagged (tagged (tagged typed (Hm.keys (St.getRef c.tc.datas)) "type") (Hm.keys (St.getRef c.tc.effects)) "type")
+             (Hm.keys (St.getRef c.tc.ctors)) "enumMember")
+          (Hm.keys (St.getRef c.tc.ops)) "function"
+      in
+      let ctorNames = V.map (\i -> match i with | CtorInfo.CtorInfo n _ _ _ _ -> n) (Hm.values (St.getRef c.tc.ctors)) in
+      let declared = ds in
       let declaredHere = V.filter (\d -> match d with | (u, _, _) -> u >= m.first) declared in
       -- (a definition's name is one occurrence, but its signature and each
       -- of its equations begin with it: each is coloured as it is)
@@ -803,7 +814,6 @@ fun inFile (m : Meta) (base : Int) (text : String) : Bool =
       -- name a `use` brings in is
       let used = V.foldl (\acc o -> match o with | (_, written, k) -> Hm.insert written k acc) Hm.empty occurring in
       V.concat [heads, V.map (\o -> match o with | (at, _, k) -> (at, k)) occurring, usesIn text used]
-  | Err _ -> []
 
 -- What a name is, by the uniques it stands for, else by how it is written:
 -- a capital no unique was found for is a constructor if one is called that.
@@ -1012,13 +1022,18 @@ fun kindOf (ty : String) : String =
 -- The same, of a file in its package, if it is in one: the names of the
 -- package's other modules among them.
 @pub fun completionsInPackage (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) (at : Int) : [(String, String)] ! e =
+  completionsKnowing [] text package prelude std at
+
+-- The same, `known` the declarations the file's analysis found
+-- (`Analysis.everything`), which the file need not be checked again for.
+@pub fun completionsKnowing (known : [(Int, String, String)]) (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) (at : Int) : [(String, String)] ! e =
   match membersAt text package prelude std at with
   | Just members -> members
-  | None -> inScopeAt text package prelude std at
+  | None -> inScopeAt known text package prelude std at
 
-fun inScopeAt (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) (at : Int) : [(String, String)] ! e =
+fun inScopeAt (known : [(Int, String, String)]) (text : String) (package : Maybe (PackageContext, () -> [Dependency] ! e)) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) (at : Int) : [(String, String)] ! e =
   let declared =
-    match declaredInPackage text package prelude std with
+    match (if V.isEmpty known then declaredInPackage text package prelude std else (known, 0)) with
     | ([], _) ->
         (match declaredInPackage (withoutLineAt text at) package prelude std with
          | ([], _) -> declaredIn "" prelude std

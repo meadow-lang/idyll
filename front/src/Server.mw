@@ -20,6 +20,7 @@ use Idyll.Driver as D
 use Idyll.Workspace as Ws
 use Std.Path as Path
 use Std.Fs (exists, readToString, readToStringOr, createDirAll, writeString, removeFile, tryReadDir)
+use Std.Console (eprintln)
 use Std.Maybe as M
 use Std.Collections.Vector as V
 use Std.Char as Ch
@@ -58,6 +59,11 @@ fun openedIn db file (uri : String) =
 fun stdKept db file =
   if answered False (\() -> sessionStdRead db 0) then ()
   else if not (namesStd db file) then ()
+  -- (kept only under a home that is a place of its own: with no home set,
+  -- or a relative one, it would be the workspace's, where the server would
+  -- write a dozen megabytes, read back whatever was put there and remove
+  -- the workspace's `editor-*.json`s; Std is compiled for this run alone)
+  else if Path.isRelative (D.editorStdFile ()) then ()
   else
     let file = D.editorStdFile () in
     let kept = match answered (Ok 0) (\() -> loadSession db file) with | Ok n -> n | Err _ -> 0 in
@@ -65,7 +71,12 @@ fun stdKept db file =
     if kept > 0 then ()
     else
       let s = answered (Err "") (\() -> sessionStd db 0) in
-      let saved = answered (Ok ()) (\() -> saveSession db file) in
+      -- (its directory made first: a compiler whose Std no build has
+      -- written out yet has none, and a save there would fail unsaid,
+      -- leaving every start of the server to compile Std again)
+      let made = match Path.parent file with | Just dir -> createDirAll dir | None -> Ok () in
+      let saved = answered (Err "the session could not be saved") (\() -> saveSession db file) in
+      let told = match saved with | Ok _ -> () | Err _ -> eprintln "idyll lsp: Std compiled, but it could not be kept in ${file}" in
       -- (what a compiler built from other sources kept is no use to this
       -- one, and is a dozen megabytes)
       match Path.parent file with
@@ -93,14 +104,22 @@ fun packageRoot (dir : Maybe String) : Maybe String ! { Fs | e } =
 -- The package at `root`, as the file at `path` sees it: its name, the
 -- file's module path, every other module, read, and every package it
 -- reaches, read, by the same paths and lock file a build goes by.
-fun contextOf (root : String) (path : String) : Maybe PackageContext ! { Fs | e } =
+fun contextOf (root : String) (path : String) : Maybe PackageContext ! { Fs, Process | e } =
   let own = D.modulePathIn path in
-  let manifest = readToStringOr "" (Path.join root "Idyll.toml") in
-  let name = M.unwrapOr "Main" (Ws.manifestField "name" manifest) in
-  let others = V.filter (\m -> fst m != own) (modulesAt root) in
-  let dirs = D.dependencyDirs root root manifest in
-  let found = V.foldl (\acc d -> packagesFrom root [root] acc d) [] dirs in
-  Just (PackageContext { name, own, others, uses = namesIn dirs found, needs = V.map snd found })
+  -- (a module of Std as this compiler holds it, where going to a definition
+  -- Std gives lands: checked alone, against Std compiled, which an earlier
+  -- run kept, rather than with all of Std's modules, checked again each
+  -- time, a minute. Its package is not called Std, so that its `use Std.`s
+  -- are of Std compiled: it gives nothing that is not `@pub`, and Std's
+  -- modules use nothing of each other's that is not)
+  if D.isStdDir root then Just (PackageContext { name = "Std#", own, others = [], uses = [], needs = [] })
+  else
+    let manifest = readToStringOr "" (Path.join root "Idyll.toml") in
+    let name = M.unwrapOr "Main" (Ws.manifestField "name" manifest) in
+    let others = V.filter (\m -> fst m != own) (modulesAt root) in
+    let dirs = D.dependencyDirs root root manifest in
+    let found = V.foldl (\acc d -> packagesFrom root [root] acc d) [] dirs in
+    Just (PackageContext { name, own, others, uses = namesIn dirs found, needs = V.map snd found })
 
 -- A package's modules, read.
 fun modulesAt (dir : String) : [([String], String)] ! { Fs | e } =
@@ -244,11 +263,12 @@ fun referencesAt db file at =
 -- What a name being written may be: the program's own names and the
 -- prelude's, each with its type.
 fun completionAt db file at =
-  answered [] (\() -> completionsInPackage (sessionSource db file) (packageIn db file) (sessionPrelude db 0) (\u -> sessionStd db 0) at)
+  let known = answered [] (\() -> (\(a : Analysis) -> a.everything) (sessionAnalysis db file)) in
+  answered [] (\() -> completionsKnowing known (sessionSource db file) (packageIn db file) (sessionPrelude db 0) (\u -> sessionStd db 0) at)
 
 -- The file's own declarations, for an outline.
 fun symbolsOf db file =
-  answered [] (\() -> symbolsInPackage (sessionSource db file) (packageIn db file) (sessionPrelude db 0) (\u -> sessionStd db 0))
+  answered [] (\() -> sessionSymbols db file)
 
 -- Whether a line is a signature, `name : type`.
 fun isSignature (line : String) : Bool =
@@ -799,6 +819,31 @@ fun wentTo (reply : Maybe Json) : Maybe (String, Json, Json) =
   let uri = "file:///std-definition.idl" in
   let said = told [opening uri "use Std.Maybe (withDefault)\n\nx : Int\nx = withDefault 1 Nothing\n", asked 1 "textDocument/definition" uri 3 6] serveServer in
   assertEq (M.map (\w -> match w with | (file, _, _) -> file) (wentTo (V.get said 1))) (Just "Maybe.idl") "Std's Maybe.idl"
+
+-- A module of Std, as this compiler writes it out (where going to a
+-- definition Std gives lands), is checked alone, against Std compiled, not
+-- with all of Std's modules checked again: nothing is wrong with it, and its
+-- names have their types.
+@test fun aModuleOfStdIsCheckedAlone () =
+  match D.stdModuleFile ["Maybe"] with
+  | None -> assertEq "no Maybe.idl" "Maybe.idl" "Std written out"
+  | Just (file, text) ->
+      let slashed = S.join "/" (S.split "\\" file) in
+      let uri = if S.startsWith "/" slashed then "file://" ++ slashed else "file:///" ++ slashed in
+      let ls = S.lines text in
+      let line = M.unwrapOr 0 (V.find (\i -> S.startsWith "withDefault :" (V.getOr "" ls i)) (V.range 0 (V.len ls))) in
+      let said = told [opening uri text, asked 1 "textDocument/hover" uri line 2] serveServer in
+      let p = assertEq (published said) (Just 0) "Std's own module checks" in
+      let shown = M.andThen (J.path ["result", "contents", "value"]) (V.get said 1) in
+      assertEq (M.map (\v -> match v with | J.Json.String s -> S.contains "withDefault : " s | _ -> False) shown) (Just True) "withDefault's type"
+
+-- Std's directory is found however a path to it is spelled; but a path
+-- with no drive keeps its case, as a Linux one is told apart by it.
+@test fun stdsDirectoryIsFoundHoweverSpelled () =
+  let a = assertEq (D.sameDir "C:\\Users\\me\\.idyll\\std\\1" "c:/users/me/.idyll/std/1/") True "case, slashes, a slash at the end" in
+  let b = assertEq (D.sameDir "D:/tmp//h/./x/../std" "D:\\tmp\\h\\std") True "//, . and .." in
+  let c = assertEq (D.sameDir "/home/me/.IDYLL/std/1" "/home/me/.idyll/std/1") False "case, with no drive" in
+  assertEq (D.sameDir "/home/me/.idyll/std/1" "/home/me/.idyll/std/12") False "another directory"
 
 -- A name the program takes from elsewhere is not the definition around
 -- it: on it, there are no references of the program's own to find.
