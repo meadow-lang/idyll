@@ -221,7 +221,7 @@ fun hoverIn db file at (here : String) =
 -- package, Std among them; in the prelude; or, of a type the language has
 -- built in, what `builtinDocs` says of it. A local name (a parameter, a
 -- `let`) has none: what is above its line is the definition around it.
-fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named (here : String) : String =
+fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named (here : String) =
   match named with
   | Just (Meta.Meta d _, _) -> if opensDeclaration text d then docAt text d else ""
   | None ->
