@@ -4,6 +4,12 @@
 #   idyll-<target>.tar.gz   (.zip on Windows), holding
 #     idyll                 a native executable, the prelude and Std in it
 #     requires              the meadow it needs (release/requires)
+#   idyll-fmt-<target>.tar.gz   (.zip on Windows), holding
+#     idyll-fmt             the same executable, which started under this
+#                           name is `idyll fmt`: `idyll-fmt FILES... [--check]`.
+#                           A copy, not a link (a link in a .zip is no use on
+#                           Windows). No `requires`: formatting runs no meadow.
+#                           meadowup installs it as a tool of its own.
 #
 # Asset names carry no version, so an installer finds them by the release's
 # tag alone. The release's name says which build it is: `stable <version>
@@ -153,16 +159,35 @@ jobs:
           printf '\nuse Std.Test (assert)\n\n@test\nadds : () -> () ! Eff\nadds () = assert (1 + 1 == 2) "adds"\n' > src/Smoke.idl
           "$dir/idyll$exe" test | grep -q '1 passed; 0 failed'
 
+      # The same executable as `idyll-fmt`: it sets a file out, and `--check`
+      # fails on one that is not.
+      - name: Smoke test (idyll-fmt)
+        shell: bash
+        run: |
+          exe=""
+          [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+          fmt="$RUNNER_TEMP/idyll-fmt"
+          mkdir -p "$fmt"
+          cp "front/target/release/native/silo/Idyll$exe" "$fmt/idyll-fmt$exe"
+          cd "$RUNNER_TEMP"
+          printf 'x  =   1\n' > untidy.idl
+          if "$fmt/idyll-fmt$exe" --check untidy.idl; then echo "--check passed a file not set out"; exit 1; fi
+          "$fmt/idyll-fmt$exe" untidy.idl
+          "$fmt/idyll-fmt$exe" --check untidy.idl
+          grep -qx 'x = 1' untidy.idl
+
       - name: Package (unix)
         if: runner.os != 'Windows'
         run: |
           tar -czf "idyll-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/idyll" idyll requires
+          tar -czf "idyll-fmt-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/idyll-fmt" idyll-fmt
 
       - name: Package (windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Compress-Archive -Path "$env:RUNNER_TEMP/idyll/idyll.exe", "$env:RUNNER_TEMP/idyll/requires" -DestinationPath "idyll-${{ matrix.target }}.zip"
+          Compress-Archive -Path "$env:RUNNER_TEMP/idyll-fmt/idyll-fmt.exe" -DestinationPath "idyll-fmt-${{ matrix.target }}.zip"
 
       - uses: actions/upload-artifact@v4
         with:

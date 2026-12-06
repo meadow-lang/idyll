@@ -118,6 +118,10 @@ Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
 `check`, `add`, `clean` and `fmt` work in it, as Meadow's commands do.
 `idyll help` says the rest.
 
+Each release also has the formatter on its own, `idyll-fmt FILES...
+[--check]`. It is the same as `idyll fmt`, and meadowup can install it as a
+tool by itself, beside `meadow-fmt`.
+
 **Stable and nightly.** The stable build is a rolling release, the tag
 `v0.1.0-alpha` and the release under it, replaced when the tag moves
 (`.github/workflows/release.yml`). The nightly is `master`, built daily when

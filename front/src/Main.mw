@@ -56,6 +56,9 @@ use Idyll.Driver as D
 use Idyll.Project as Project
 use Idyll.Workspace (Selection)
 use Lingua (cli!)
+use Lingua.Cli as LCli
+use Std.Process as Proc
+use Std.Test (assertEq)
 use Std.Fs (writeString)
 use Idyll.Format as Fmt
 use Idyll.Session as Session
@@ -164,7 +167,7 @@ cli! {
 }
 
 fun main () =
-  match argsTool () with
+  match toolAsked () with
   | (every, Tool.Build r) ->
       (match r.dump.prelude with
        | None -> asTold r.profile (\told -> D.buildCommand every.offline every.locked told (selection r.select) r.path)
@@ -213,6 +216,25 @@ fun asTold p k =
   | Err why ->
       let w = writeError "error: ${why}\n" in
       exit 1
+
+-- The command this process was started with. Started as `idyll-fmt` (the
+-- release ships this program under that name too, which meadowup installs
+-- as a tool of its own), it is `idyll fmt`: `idyll-fmt FILES... [--check]`.
+fun toolAsked () =
+  if startedAs () == "idyll-fmt" then LCli.orExit (askTool (V.pushFront (LCli.arguments ()) "fmt")) else argsTool ()
+
+-- The name this program was started under: its file's, without `.exe`, in
+-- lower case.
+fun startedAs () : String ! { Process | e } = programNamed (Proc.currentExe ())
+
+fun programNamed (exe : String) : String =
+  let base = M.unwrapOr exe (V.last (S.split "/" (S.join "/" (S.split "\\" exe)))) in
+  let lower = S.toLower base in
+  if S.endsWith ".exe" lower then S.take lower (S.byteLength lower - 4) else lower
+
+@test fun idyllFmtIsKnownByItsName () =
+  let names = V.map programNamed ["/home/me/.meadow/bin/idyll-fmt", "C:\\Users\\me\\.meadow\\bin\\IDYLL-FMT.EXE", "idyll-fmt", "/usr/bin/idyll", "D:\\x\\Idyll.exe"] in
+  assertEq names ["idyll-fmt", "idyll-fmt", "idyll-fmt", "idyll", "idyll"] "on Linux, Windows, bare; and idyll itself"
 
 -- Which members of a workspace the flags picked.
 fun selection s = Selection { packages = s.package, every = s.workspace, exclude = s.exclude }
