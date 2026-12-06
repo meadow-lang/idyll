@@ -110,11 +110,11 @@ fun enteredNow (on : Bool) db file =
 fun ran (on : Bool) (program : String) (earlier : Int) prelude std =
   -- (what was declared before, not to be said again)
   let before = if earlier == 0 then [] else (match declaredIn (S.slice program 0 earlier) prelude std with | (ds, _) -> V.map (\d -> match d with | (_, n, _) -> n) ds) in
-  let drawn = \p e ds -> drawnIn on p e ds in
+  let shown = \p e ds -> drawnIn on p e ds in
   match preparedProgram program prelude std with
-  | Err ds -> (drawn program earlier ds, False)
+  | Err ds -> (shown program earlier ds, False)
   | Ok (m, deps, renaming) ->
-      if not (V.isEmpty renaming) then (drawn program earlier renaming, False)
+      if not (V.isEmpty renaming) then (shown program earlier renaming, False)
       else
         -- checked; an expression, which checks, is then run on Glade, as a
         -- program runs, and on the CEK machine where Meadow cannot be run
@@ -124,9 +124,9 @@ fun ran (on : Bool) (program : String) (earlier : Int) prelude std =
             -- (a warning -- a goal, a hole filled in -- is said, and stops
             -- nothing)
             let said = diagnosticsIn c.tc m.linearBody in
-            if V.any isError said then (drawn program earlier said, False, None)
+            if V.any isError said then (shown program earlier said, False, None)
             else
-              let warned = if V.isEmpty said then "" else drawn program earlier said in
+              let warned = if V.isEmpty said then "" else shown program earlier said in
               match c.bodyType with
               | None ->
                   -- declarations: each new one, with its type
@@ -216,7 +216,7 @@ fun drawnIn (on : Bool) (program : String) (earlier : Int) (ds : [Diagnostic]) :
   let entry = S.slice program earlier (S.byteLength program) in
   let mine = V.filter (\d -> match whereAt d with | Meta.Meta a b -> a >= earlier or (a == 0 and b == 0)) ds in
   if V.any isError ds and not (V.any isError mine) then
-    "${paint on "1;31" "Error:"} this entry changes what an earlier one means, which then does not check\n"
+    "${paint on "31" "Error:"} this entry changes what an earlier one means, which then does not check\n"
       ++ drawnAs on "session" program (V.filter isError ds)
   else drawnAs on "entry" entry (V.map (\d -> shiftedBack d earlier) mine)
 
@@ -392,16 +392,19 @@ fun typeShown (on : Bool) (ty : String) : String =
 def keywords : [String] =
   ["let", "in", "data", "where", "case", "of", "if", "then", "else", "effect", "handle", "with", "use", "module", "and", "or", "inf"]
 
--- `text` with its colours taken off.
+-- `text` with its colours taken off: each `ESC [ digits-and-; m`. Anything
+-- else, an escape that starts no colour among it, is kept as it is.
 fun plainOf (text : String) : String =
-  let step =
-    \acc c ->
-      match acc with
-      | (out, skipping) ->
-          if skipping then (out, c != 'm')
-          else if Ch.code c == 27 then (out, True)
-          else (V.pushBack out c, False)
-  in S.fromChars (fst (V.foldl step ([], False) (S.chars text)))
+  let cs = S.chars text in
+  let n = V.len cs in
+  let rec params j = if j < n and (Ch.isDigit (V.getOr ' ' cs j) or V.getOr ' ' cs j == ';') then params (j + 1) else j in
+  let rec go i acc =
+    if i >= n then S.fromChars acc
+    else if Ch.code (V.getOr ' ' cs i) == 27 and V.getOr ' ' cs (i + 1) == '[' then
+      (let j = params (i + 2) in
+       if V.getOr ' ' cs j == 'm' then go (j + 1) acc else go (i + 1) (V.pushBack acc (V.getOr ' ' cs i)))
+    else go (i + 1) (V.pushBack acc (V.getOr ' ' cs i))
+  in go 0 []
 
 -- What the prompt says when it starts, as Meadow's does: the name, a
 -- welcome, and the commands and keys most wanted, short enough that the name
@@ -989,7 +992,7 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let sig = signatureShown True "issue" "(seat : [1] Int) -> Ticket" in
   let a = assertEq (S.contains "\u{1b}[1missue\u{1b}[0m" sig, S.contains "\u{1b}[36mTicket\u{1b}[0m" sig, S.contains "\u{1b}[2m[1]\u{1b}[0m" sig) (True, True, True) "the name bold, a type cyan, a grade dim" in
   let b = assertEq (signatureShown False "issue" "Int -> Ticket", plainOf sig) ("issue : Int -> Ticket", "issue : (seat : [1] Int) -> Ticket") "plain without colour; the same text under it" in
-  let c = assertEq (typeShown True "{a : Type} -> a -> a" == "{a : \u{1b}[36mType\u{1b}[0m} -> a -> a") True "a type variable as it is" in
+  let c = assertEq (typeShown True "{a : Type} -> a -> a" == "{a : \u{1b}[36mType\u{1b}[0m} -> a -> a", plainOf "a\u{1b}b mom") (True, "a\u{1b}b mom") "a type variable as it is; an escape that starts no colour kept" in
   let wrong = enteredAll ["f : Bool\nf = 1"] in
   let d = assertEq (S.contains "\u{1b}[" (V.getOr "" wrong 0), S.startsWith "Error" (V.getOr "" wrong 0)) (False, True) "an error, entered as the tests enter it: plain" in
   let ds = [Diagnostic.Diagnostic Severity.Error "nope" (Meta.Meta 0 1) [] []] in

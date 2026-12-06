@@ -1351,8 +1351,18 @@ On a terminal it starts as Meadow's prompt does (the `repl!`'s `start`):
 Idyll's name drawn, a welcome, and a cheat sheet of the commands and keys
 most wanted. It is coloured under Meadow's rules (`NO_COLOR`,
 `CLICOLOR_FORCE`, `CLICOLOR`, stdout a terminal). Input from a file or a
-pipe gets no banner. `:help` is the prompt's own: Lingua's list of every
-command (`helped`), then the line editor's keys.
+pipe gets no banner. `:help` and `:h` are the prompt's own: Lingua's list of
+every command (`helped`), then the line editor's keys.
+
+Answers are coloured under the same rules, as Meadow's prompt colours them.
+An entry's declarations and what an expression is (and `:t`, `:module` and
+`:time`) show the name bold and the type coloured (`typeShown`): capitalised
+words cyan, keywords magenta, grades dim. What is wrong is drawn by Nettle
+in colour (`drawnAs`, after `MeadowBoot.Paint.drawn`): the span red, yellow
+for a warning, and every other label yellow. What a program prints is never
+coloured. `entered`, which the tests and `Idyll replay` use, stays plain.
+What is typed is coloured from the tree, as Meadow's prompt colours it:
+keywords, literals and comments.
 
 Tab completes names as the server does, Ctrl-F finds what has been
 declared, and `:type`, `:reset`, `:declarations`, `:module` (`:browse`),
