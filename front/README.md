@@ -1186,8 +1186,21 @@ So far the server:
   renamer's and the checker's, each at the node it was renaming or
   checking when it found the problem (or at the start of the file, for a
   declaration's own);
-- says on hover what a term's type is and, of a name the file defines, the
-  `--` comment above its definition (past its signature and attributes);
+- says on hover what a term's type is, then the name's doc comment
+  (TUTORIAL.md's "Doc comments"): the run of `--` lines just above its
+  declaration, past its attributes and all the lines of its signature
+  (`docAbove`). The doc is found wherever the declaration is. It may be in
+  the file, or in another module of the package, read from that module's
+  file. It may be in another package, Std among them, read from the module
+  that gives it (`definedFrom`, as going to a definition finds it). It may
+  be in the prelude (`sessionPrelude`). A type the kernel has built in
+  (`Int`, `String`, `Type` and the like) has `builtinDocs`. A constructor
+  on a line of its own has the comment above that line; one on its type's
+  line has the type's. A local name has none. Hover is the server's own
+  `textDocument/hover` (`hoverAsked`), because Lingua's `hover` is not told
+  where the file is. Why: hover showed a doc only for names the open file
+  declared, so Std's documented functions and types showed a bare type;
+  `Int` and the other built-in types showed nothing at all;
 - goes to a name's definition, in whichever file it is, and finds every
   place it is named in the file, from every name of the renamed program
   with its place (`Rename.programNamed`). The name clicked on is the
