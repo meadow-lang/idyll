@@ -12,6 +12,9 @@ version = "0.1.0"
 # two Lingua revs in one build are two types of it.
 Lingua = { git = "https://github.com/meadow-lang/Lingua.git", rev = "d40e7af39121cb089ed7997e09d17de1328550a3" }
 Scythe = { git = "https://github.com/meadow-lang/Scythe.git", branch = "master" }
+# Errors drawn in colour at the REPL, as Meadow's prompt draws them; as
+# Lingua names it, so that the two are one package
+Nettle = { git = "https://github.com/meadow-lang/Nettle.git", branch = "master" }
 # The kernel, shared with Meadow (its `docs/2LTT.md`): the core calculus,
 # evaluation, unification, termination, positivity and splitting
 Strata = { git = "https://github.com/meadow-lang/meadow.git", rev = "b4279d92b504d620c100296d1f55dba167ffa433", subdir = "Strata" }

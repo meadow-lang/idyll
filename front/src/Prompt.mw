@@ -12,7 +12,12 @@
 
 use Lingua (repl!)
 use Lingua.Repl (Reply, Hit, hitName, helped)
-use Lingua.Diagnostic (Diagnostic, renderAll, whereAt, isError)
+use Lingua.Diagnostic (Diagnostic, Severity, renderAll, whereAt, isError)
+use Nettle.Report as N
+use Nettle.Report (ReportKind, IndexType)
+use Nettle.Color (Color)
+use Nettle.Source as NS
+use Nettle.Write (render)
 use Lingua.Lang (Meta)
 use Idyll.Session
 use Idyll.Driver (meadowExe)
@@ -43,13 +48,14 @@ use Std.Exn (toResult)
 use Std.Time (timed)
 use Std.Collections.Vector as V
 use Std.String as S
+use Std.Char as Ch
 use Std.Maybe as M
 use Std.Result.Result.*
 
 repl! {
   pub Prompt "idyll" for Session
     | text = setSessionSource
-    | eval = entered
+    | eval = enteredShown
     | tree = treeIn
     | errors = errorsIn
     | completion = completedIn
@@ -72,7 +78,14 @@ fun earlierIn db = answered "" (\() -> sessionEarlier db 0)
 
 -- What entering the entry says, and how long it took if every entry's time
 -- is said (`:time`).
-fun entered db file = if answered False (\() -> sessionTiming db 0) then timed1 (\() -> enteredNow db file) else enteredNow db file
+fun entered db file = enteredWith False db file
+
+-- The same, as the prompt shows it: coloured where colour is on
+-- (`colourOn`), as Meadow's prompt colours what an entry declares and what
+-- it is. What a program printed is never coloured.
+fun enteredShown db file = enteredWith (colourOn ()) db file
+
+fun enteredWith (on : Bool) db file = if answered False (\() -> sessionTiming db 0) then timed1 (\() -> enteredNow on db file) else enteredNow on db file
 
 -- What `act`, an entry entered, says, then how long it took.
 fun timed1 act =
@@ -81,21 +94,23 @@ fun timed1 act =
 
 -- What entering the entry says; the declarations entered so far are
 -- extended by it, if it is declarations alone and nothing is wrong.
-fun enteredNow db file =
+fun enteredNow (on : Bool) db file =
   let before = earlierIn db in
   let entry = answered "" (\() -> sessionSource db file) in
   let program = before ++ S.trimEnd entry ++ "\n" in
   let wl = setSessionLast db 0 (before, S.trimEnd entry) in
-  match ran program (S.byteLength before) (answered (Err []) (\() -> sessionPrelude db 0)) (\u -> stdIn db) with
+  match ran on program (S.byteLength before) (answered (Err []) (\() -> sessionPrelude db 0)) (\u -> stdIn db) with
   | (said, extends) ->
       let w = if extends then setSessionEarlier db 0 program else () in
       said
 
 -- What entering `program` (the declarations so far, `earlier` bytes of it,
--- then an entry) says, and whether it is declarations alone that check.
-fun ran (program : String) (earlier : Int) prelude std =
+-- then an entry) says, and whether it is declarations alone that check;
+-- coloured if `on`.
+fun ran (on : Bool) (program : String) (earlier : Int) prelude std =
   -- (what was declared before, not to be said again)
   let before = if earlier == 0 then [] else (match declaredIn (S.slice program 0 earlier) prelude std with | (ds, _) -> V.map (\d -> match d with | (_, n, _) -> n) ds) in
+  let drawn = \p e ds -> drawnIn on p e ds in
   match preparedProgram program prelude std with
   | Err ds -> (drawn program earlier ds, False)
   | Ok (m, deps, renaming) ->
@@ -116,8 +131,8 @@ fun ran (program : String) (earlier : Int) prelude std =
               | None ->
                   -- declarations: each new one, with its type
                   let own = V.filter (\d -> match d with | (u, name, _) -> u >= m.first and written name and not (V.elem name before)) (St.getRef c.tc.declared) in
-                  (warned ++ S.join "\n" (V.map (\d -> match d with | (_, name, ty) -> "${name} : ${C.shown m.linearBody ty}") own), True, None)
-              | Just ty -> (warned, False, Just (C.shown m.linearBody ty)))
+                  (warned ++ S.join "\n" (V.map (\d -> match d with | (_, name, ty) -> signatureShown on name (C.shown m.linearBody ty)) own), True, None)
+              | Just ty -> (warned, False, Just (typeShown on (C.shown m.linearBody ty))))
         in
         match expression with
         | None -> (said, extends)
@@ -194,13 +209,40 @@ def fuel = 5000000
 -- checked as one program, so an entry can also change what an earlier one
 -- means (a `use` of a name declared already): then what is wrong there is
 -- drawn against the session, and said to be the entry's doing.
-fun drawn (program : String) (earlier : Int) (ds : [Diagnostic]) : String =
+fun drawn (program : String) (earlier : Int) (ds : [Diagnostic]) : String = drawnIn False program earlier ds
+
+-- The same, in colour if `on` (`drawnAs`).
+fun drawnIn (on : Bool) (program : String) (earlier : Int) (ds : [Diagnostic]) : String =
   let entry = S.slice program earlier (S.byteLength program) in
   let mine = V.filter (\d -> match whereAt d with | Meta.Meta a b -> a >= earlier or (a == 0 and b == 0)) ds in
   if V.any isError ds and not (V.any isError mine) then
-    "Error: this entry changes what an earlier one means, which then does not check\n"
-      ++ renderAll "session" program (V.filter isError ds)
-  else renderAll "entry" entry (V.map (\d -> shiftedBack d earlier) mine)
+    "${paint on "1;31" "Error:"} this entry changes what an earlier one means, which then does not check\n"
+      ++ drawnAs on "session" program (V.filter isError ds)
+  else drawnAs on "entry" entry (V.map (\d -> shiftedBack d earlier) mine)
+
+-- Every diagnostic about `text`, called `path`, drawn under it: in colour
+-- where `on`, as Meadow's prompt draws them (`MeadowBoot.Paint.drawn`), and
+-- otherwise exactly as `renderAll` does. In colour, the span a diagnostic is
+-- about is red (yellow for a warning), every other label yellow, and the
+-- headline and frame are Nettle's.
+fun drawnAs (on : Bool) (path : String) (text : String) (ds : [Diagnostic]) : String =
+  if not on then renderAll path text ds
+  else S.join "" (V.map (\d -> render (reportOf path d) (NS.namedSource path (NS.source text))) ds)
+
+fun reportOf (path : String) (d : Diagnostic) =
+  match d with
+  | Diagnostic.Diagnostic s msg at labels notes ->
+      let span = \m -> (match m with | Meta.Meta a b -> NS.spanIn path a b) in
+      let main = match s with | Severity.Error -> Color.Red | Severity.Warning -> Color.Yellow | Severity.Advice -> Color.Fixed 147 in
+      let kind = match s with | Severity.Error -> ReportKind.Error | Severity.Warning -> ReportKind.Warning | Severity.Advice -> ReportKind.Advice in
+      let primary = if V.isEmpty labels then N.labelMessage msg (N.label (span at)) else N.label (span at) in
+      let others = V.map (\l -> N.labelColor Color.Yellow (N.labelMessage (snd l) (N.label (span (fst l))))) labels in
+      N.build kind (span at)
+        |> N.withConfig (N.config |> N.withColor True |> N.withIndexType IndexType.Byte)
+        |> N.withMessage msg
+        |> N.withLabel (N.labelColor main primary)
+        |> N.withLabels others
+        |> N.withNotes notes
 
 -- --- the rest of what the prompt asks ---------------------------------------------
 
@@ -314,6 +356,52 @@ fun colourOn () : Bool ! { Process | e } =
 
 fun paint (on : Bool) (code : String) (text : String) : String =
   if on and not (S.isEmpty text) then "\u{1b}[${code}m${text}\u{1b}[0m" else text
+
+-- `name : type`, as the prompt says what an entry declares: as Meadow's
+-- prompt says it (`MeadowBoot.Paint.signature`), the name bold and the type
+-- coloured (`typeShown`).
+fun signatureShown (on : Bool) (name : String) (ty : String) : String =
+  if on then "${paint on "1" name} : ${typeShown on ty}" else "${name} : ${ty}"
+
+-- A type as the prompt shows one: every capitalised word (a type's name, a
+-- constructor's) cyan, a keyword bold magenta, a grade (`[0..1]`) dim.
+fun typeShown (on : Bool) (ty : String) : String =
+  if not on then ty
+  else
+    let cs = S.chars ty in
+    let n = V.len cs in
+    let word = \c -> Ch.isAlphaNum c or c == '_' or c == '\'' in
+    let rec stop j = if j < n and word (V.getOr ' ' cs j) then stop (j + 1) else j in
+    let rec closing j = if j >= n or V.getOr ' ' cs j == ']' then j else closing (j + 1) in
+    let rec go i acc =
+      if i >= n then S.join "" acc
+      else
+        let c = V.getOr ' ' cs i in
+        if Ch.isAlpha c or c == '_' then
+          (let k = stop (i + 1) in
+           let w = S.fromChars (V.drop (V.take cs k) i) in
+           go k (V.pushBack acc (if Ch.isUpper c then paint True "36" w else if V.elem w keywords then paint True "1;35" w else w)))
+        else if c == '[' then
+          (let k = closing i in
+           let g = S.fromChars (V.drop (V.take cs (min n (k + 1))) i) in
+           go (k + 1) (V.pushBack acc (paint True "2" g)))
+        else go (i + 1) (V.pushBack acc (Ch.toString c))
+    in go 0 []
+
+-- Idyll's reserved words (TUTORIAL.md's): what is coloured as a keyword.
+def keywords : [String] =
+  ["let", "in", "data", "where", "case", "of", "if", "then", "else", "effect", "handle", "with", "use", "module", "and", "or", "inf"]
+
+-- `text` with its colours taken off.
+fun plainOf (text : String) : String =
+  let step =
+    \acc c ->
+      match acc with
+      | (out, skipping) ->
+          if skipping then (out, c != 'm')
+          else if Ch.code c == 27 then (out, True)
+          else (V.pushBack out c, False)
+  in S.fromChars (fst (V.foldl step ([], False) (S.chars text)))
 
 -- What the prompt says when it starts, as Meadow's does: the name, a
 -- welcome, and the commands and keys most wanted, short enough that the name
@@ -541,7 +629,7 @@ fun shownStep db (at : Int) =
 fun moduleSoFar db rest =
   match declaredSoFar db 0 with
   | [] -> Reply.Said "(nothing defined yet)"
-  | ds -> Reply.Said (S.join "\n" (V.map (\d -> match d with | (name, ty, _) -> "${name} : ${ty}") ds))
+  | ds -> (let on = colourOn () in Reply.Said (S.join "\n" (V.map (\d -> match d with | (name, ty, _) -> signatureShown on name ty) ds)))
 
 -- `:find QUERY`: what the finder finds (Ctrl-F's), the first dozen, each
 -- with its type.
@@ -627,7 +715,7 @@ fun timedEntry db rest =
     Reply.Said "(timing every entry: ${if now then "on" else "off"})"
   else
     let w = setSessionSource db 0 rest in
-    Reply.Said (timed1 (\() -> enteredNow db 0))
+    Reply.Said (timed1 (\() -> enteredNow (colourOn ()) db 0))
 
 -- The proof under way in tactic mode, if one is.
 fun provingIn db = answered None (\() -> sessionProving db 0)
@@ -689,17 +777,17 @@ fun typeOfEntry db rest =
   let before = earlierIn db in
   let program = before ++ rest ++ "\n" in
   match preparedProgram program (answered (Err []) (\() -> sessionPrelude db 0)) (\u -> stdIn db) with
-  | Err ds -> Reply.Said (drawn program (S.byteLength before) ds)
+  | Err ds -> Reply.Said (drawnIn (colourOn ()) program (S.byteLength before) ds)
   | Ok (m, deps, renaming) ->
-      if not (V.isEmpty renaming) then Reply.Said (drawn program (S.byteLength before) renaming)
+      if not (V.isEmpty renaming) then Reply.Said (drawnIn (colourOn ()) program (S.byteLength before) renaming)
       else
         runSt (\() ->
           let c = checkedAgainst (sccModule m) False deps in
           let wrong = V.filter isError (diagnosticsIn c.tc m.linearBody) in
-          if not (V.isEmpty wrong) then Reply.Said (drawn program (S.byteLength before) wrong)
+          if not (V.isEmpty wrong) then Reply.Said (drawnIn (colourOn ()) program (S.byteLength before) wrong)
           else
             match c.bodyType with
-            | Just ty -> Reply.Said "${rest} : ${C.shown m.linearBody ty}"
+            | Just ty -> Reply.Said "${rest} : ${typeShown (colourOn ()) (C.shown m.linearBody ty)}"
             | None -> Reply.Said "${rest} is no expression")
 
 -- Every example of the tour, entered in the order the tour gives them, as
@@ -802,7 +890,7 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let w = setSessionSource db 0 declared in
   let said = entered db 0 in
   let run = \c -> match c with | (name, rest) -> (match V.find (\pc -> match pc with | (n, _, _, _) -> n == name) promptCommands with
-    | Just (_, _, _, act) -> (match act db rest with | Reply.Said s -> s | _ -> "")
+    | Just (_, _, _, act) -> (match act db rest with | Reply.Said s -> plainOf s | _ -> "")
     | None -> "") in
   (V.map run commands, earlierIn db)
 
@@ -893,6 +981,20 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let b = assertEq (V.map (\k -> S.contains k plain) [":help", ":tour", ":q", "Tab", "Ctrl+F", "Ctrl+J"]) [True, True, True, True, True, True] "the commands and keys most wanted" in
   let c = assertEq (S.contains "\u{1b}[" plain, S.contains "\u{1b}[1;32m" (bannerIn True)) (False, True) "coloured only when asked" in
   assertEq (V.all (\l -> S.charLength l <= 80) (S.split "\n" plain)) True "no line wider than a terminal"
+
+-- What an entry declares and what it is are coloured as Meadow's prompt
+-- colours them, and only when asked: what `entered` says (the tests', and
+-- `Idyll replay`'s) stays plain.
+@test fun answersAndErrorsAreColouredOnlyWhenAsked () =
+  let sig = signatureShown True "issue" "(seat : [1] Int) -> Ticket" in
+  let a = assertEq (S.contains "\u{1b}[1missue\u{1b}[0m" sig, S.contains "\u{1b}[36mTicket\u{1b}[0m" sig, S.contains "\u{1b}[2m[1]\u{1b}[0m" sig) (True, True, True) "the name bold, a type cyan, a grade dim" in
+  let b = assertEq (signatureShown False "issue" "Int -> Ticket", plainOf sig) ("issue : Int -> Ticket", "issue : (seat : [1] Int) -> Ticket") "plain without colour; the same text under it" in
+  let c = assertEq (typeShown True "{a : Type} -> a -> a" == "{a : \u{1b}[36mType\u{1b}[0m} -> a -> a") True "a type variable as it is" in
+  let wrong = enteredAll ["f : Bool\nf = 1"] in
+  let d = assertEq (S.contains "\u{1b}[" (V.getOr "" wrong 0), S.startsWith "Error" (V.getOr "" wrong 0)) (False, True) "an error, entered as the tests enter it: plain" in
+  let ds = [Diagnostic.Diagnostic Severity.Error "nope" (Meta.Meta 0 1) [] []] in
+  let e = assertEq (drawnAs False "entry" "x" ds) (renderAll "entry" "x" ds) "drawn plain, as renderAll draws it" in
+  assertEq (S.contains "\u{1b}[" (drawnAs True "entry" "x" ds), S.contains "nope" (plainOf (drawnAs True "entry" "x" ds))) (True, True) "drawn in colour, saying the same"
 
 @test fun helpListsEveryCommandAndTheKeys () =
   let h = helpIn False in
