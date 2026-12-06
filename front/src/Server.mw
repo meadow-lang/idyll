@@ -222,7 +222,8 @@ fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) nam
       -- (a name of the program's own: its declaration is the one among its
       -- places, as a binder's place holds its whole declaration; if none
       -- here, another module of the package declares it)
-      (match V.find (\d -> V.any (\p -> holds p d) places) (declared ()) with
+      let decls = declared () in
+      (match V.find (\d -> V.any (\p -> holds p d) places) decls with
        | Just (Meta.Meta d _) -> docAt text d
        | None ->
            -- (only a declaration is looked for elsewhere: a local is not one,
@@ -230,9 +231,15 @@ fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) nam
            let isDeclared = match clickedUnique a text at with | Just u -> V.any (\x -> match x with | (du, _, _) -> du == u) a.declared | None -> False in
            if not isDeclared then ""
            else
-             (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> []) at) with
-              | Just (Defined.InModule path (Meta.Meta d _)) -> M.unwrapOr "" (M.map (\t -> docAt t d) (moduleText db file path))
-              | _ -> ""))
+             -- (a constructor's place is its type's, which holds no
+             -- declaration of it: a declaration this file makes of the
+             -- name is it, as a module declares a name once)
+             (match V.head decls with
+              | Just (Meta.Meta d _) -> docAt text d
+              | None ->
+                  (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> []) at) with
+                   | Just (Defined.InModule path (Meta.Meta d _)) -> M.unwrapOr "" (M.map (\t -> docAt t d) (moduleText db file path))
+                   | _ -> "")))
   | None ->
       if M.isNone (clickedUnique a text at) then
         -- (a signature's own name is no occurrence: its declaration is here)
