@@ -1,8 +1,10 @@
 # Low-level Idyll: C's memory model as an effect
 
-*Design note, not yet built. Recorded 2026-10-18 from the discussion of
-2026-10-17 (ROADMAP.md, Phase 7, "Low-level code"). Names and syntax here
-are sketches; the open questions are at the end.*
+*Design note. Recorded 2026-10-18 from the discussion of 2026-10-17
+(ROADMAP.md, Phase 7, "Low-level code"). Step 1 of the order of work is
+built (2026-12-06): `Std.Low`, described under [Step 1, as
+built](#step-1-as-built). The rest is not; names and syntax there are
+sketches, and the open questions are at the end.*
 
 ## What it is for
 
@@ -220,9 +222,10 @@ end.
 
 ## A possible order of work
 
-1. **`Std.Low` and the heap model**: the types, `Mem`, and a handler that
-   runs the model in pure Idyll. Programs run, unverified, on the existing
-   back ends.
+1. **`Std.Low` and the heap model** (done, 2026-12-06): the types, `Mem`,
+   and a handler that runs the model in pure Idyll. Programs run,
+   unverified, on the existing back ends. See [Step 1, as
+   built](#step-1-as-built).
 2. **Bounds by types**: `index`/`update` with grade-`0` bound proofs,
    discharged by the checker where normal forms decide them. No solver yet.
 3. **The solver**: verification conditions, SMT-LIB, Z3/cvc5 as a process;
@@ -241,6 +244,110 @@ end.
    arithmetic. ROADMAP.md lists them under *Low-level code*, in the order
    the runtime uses them.
 
+## Step 1, as built
+
+`lib/Std/src/Low.idl` is the vocabulary and its model. Nothing is proved
+yet: the model catches what later steps will prove away, as the program
+runs. `examples/buffers/` is the worked program: the sum above, held to
+`spec`, a reverse through scratch space in a frame, and the faults caught.
+It runs on the reference machine and on Glade, with no C compiler.
+
+```idyll
+use Std.Low (Mem, Buffer, index, malloc, free, runMem)
+
+sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
+sum b = go b 0 0
+
+@terminating
+go : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem
+go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc
+
+-- Ok 6
+runMem (\(u : ()) -> let b = malloc (2 : UInt32) 3 in let s = sum b in let v = free b in s)
+```
+
+What it has:
+
+- `Buffer a len`, with `alloca`, `malloc`, `free`, `index`, `update`,
+  `length`, `toList`, and `withFrame` (a `pushFrame`, the body, a
+  `popFrame`);
+- the effect `Mem`, whose operations are at the level of the model:
+  `pushFrame`, `popFrame`, `allocaWords`, `mallocWords`, `freeWords`,
+  `readWord`, `writeWord`;
+- the model: `Heap`, every block ever made by address, each with its
+  `Origin` (`Stack` or `Malloc`), its `Status` (`Live`, `Freed` or
+  `Popped`) and its words; and the frames pushed, each with the blocks
+  `alloca` made in it. A block that has ended keeps its address but not
+  its words. `live` and `contents` are the ghost vocabulary's first two,
+  as ordinary functions of a `Heap`; `disjoint` needs none, as two
+  buffers are apart exactly when their addresses differ (addresses are
+  never reused, and there are no buffers within buffers yet); `leaked`
+  lists what `malloc` made and nothing freed;
+- `runMem`, the handler, from empty memory, and `runMemFrom`, from a heap
+  given, which also gives back the heap left. A run stops at its first
+  `Fault`: `Freed` (a use after a free, a second free among them),
+  `Popped` (a use after the buffer's frame was popped), `OutOfBounds`,
+  `NotMalloced` (a free of what `alloca` made), `NoFrame` (an `alloca` or
+  `popFrame` with no frame pushed), `Wild` (an address no buffer was at),
+  `TooBig` (a length past `maxWords`, 2^24: a length that wrapped, say,
+  where C's `malloc` would give back NULL). `describe` says each in words.
+
+The choices it made, in place of questions this note left open:
+
+- **Integers.** The machine integers are Idyll's own `UInt8`, `UInt32` and
+  `UInt64`, not new `U8`, `U32`, `U64`: they are already machine words,
+  with natives on every back end. Their `+` wraps at their width, as every
+  sized integer's does, so there is no `+%` yet. Why: a proof that `+` does
+  not overflow needs the solver (step 3); until then, the arithmetic the
+  rest of Idyll has is the one that runs. Whether `+` demands that proof
+  once there is a solver, with wrapping spelled out, is still open.
+- **The length in the type** is a `UInt32`, a value, not a `Nat`:
+  `data Buffer (a : Type) (len : UInt32) = Buffer (Int [])`, the `Int`
+  being the block's address in the model, boxed so that a handle held
+  once (as `free` holds it) still gives its address to use as often as
+  the model needs. A function that needs the length at
+  run time takes it as `{len : [] UInt32}`, as `sum` does, and the C
+  version gets it as an argument, as the C above shows. Why: it is the
+  type C has for it, and what a loop counter is compared with. A `Nat`
+  would make proofs by induction easy and every comparison a conversion;
+  step 2 will say whether normal forms decide enough about `UInt32` for
+  `i < len`, or a proof of it, to be found.
+- **What a buffer holds.** Any type with an `Integer`, the prelude's trait
+  of integer types. The model keeps every element as a word, an `Int`,
+  and `Mem`'s operations are at that level: a handler written in Idyll
+  cannot keep values of every type in one heap, while it can keep words.
+  `alloca`, `malloc`, `index` and `update` give the operations their types,
+  converting through `toInt` and `fromInt`. How a buffer of bytes is laid
+  out in C is the C back end's to say (step 4).
+- **Linear handles go only as far as `free`.** `free` takes its handle at
+  `[1]`, which the grade checker supports today. `Buffer` is not a linear
+  type, so a handle held once, by a binder of grade `1`, is freed at most
+  once, while one held freely, as a `let` holds what it binds, may still
+  be freed twice. The model catches that one as it runs, as `Freed`.
+  A read counts as a use too, so a handle held at `[1]` can only be
+  given to `free`: reading it and then freeing it is two uses.
+  Threading a handle through every operation was left out: it would make
+  every read give the buffer back, as `MArray`'s do, and step 3 proves
+  liveness anyway.
+- **Bounds** are checked by the model, against the length of the block it
+  made, and `index` and `update` take no proof yet. Step 2 adds the
+  grade-`0` proof argument this note sketches.
+- **Frames.** `alloca` needs a frame pushed; `runMem` pushes none, and
+  `withFrame` is the usual way to have one. An address is never used
+  again, so a dangling pointer always finds the block it pointed to, and
+  why it ended.
+- **A leak is not a fault.** A run that ends with blocks still allocated
+  ends normally; `runMemFrom` and `leaked` show them.
+- **Frames and other effects.** A body that another effect, handled inside
+  `runMem`, cuts short (an exception caught there) leaves its frame pushed:
+  C has no such exit, and `withFrame` says so rather than make one up.
+
+Left for step 2: `Buffer`'s constructor is public, as Std's constructors
+are, so `Buffer.Buffer [p]` can claim any length. That is harmless while
+the model checks every index against the block's own length, and unsound
+once `i < len` is a proof: step 2 must hide the constructor, or check the
+length against the block where a buffer is made.
+
 ## Open questions
 
 - **How specifications are written.** Either `Mem` becomes an effect indexed
@@ -254,9 +361,11 @@ end.
 - **How far linear handles go.** Grades could carry more of liveness (a
   handle returned from each operation, threaded through), at the price of
   verbose code; or carry only `free`'s, leaving the rest to heap proofs, as
-  above.
+  above. Step 1 carries only `free`'s.
 - **Integers.** Whether `U32` arithmetic wraps by default (`+%`), or `+`
   demands a proof of no overflow, as Low\*'s does, with wrapping spelled out.
+  Step 1 wraps, as Idyll's sized integers do; the question returns with the
+  solver.
 - **What crosses the interface.** Which high-level values may be passed in
   (arrays only, or also records laid out as C structs), and who checks the
   precondition at the boundary.

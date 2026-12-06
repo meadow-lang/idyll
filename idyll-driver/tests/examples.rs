@@ -106,6 +106,16 @@ fn linear_sorts_in_place_and_redeems_its_tickets() {
 }
 
 #[test]
+fn buffers_run_on_the_model_of_memory_and_its_faults_are_caught() {
+    assert_eq!(
+        printed("buffers"),
+        "sum of squares below 10: 285, as the specification says\nreversed: 101 100 99 98 97\n\
+         read after free: fault: buffer 0 used after it was freed\n\
+         past the end: fault: index 4 out of bounds of buffer 0, of length 4\nleaked: 0\n"
+    );
+}
+
+#[test]
 fn the_interpreter_runs_its_programs() {
     let out = printed("interpreter");
     for line in [
@@ -191,7 +201,7 @@ fn miniml_types_and_runs_its_programs() {
 fn the_examples_own_tests_pass() {
     // their `@test` definitions, Meadow's for the ones ported from Meadow, as
     // `idyll test` runs them
-    for (name, count) in [("tour", 4), ("rps", 4), ("miniml", 23)] {
+    for (name, count) in [("tour", 4), ("rps", 4), ("miniml", 23), ("buffers", 5)] {
         let dir = example(name, "test");
         let printed = common::on_big_stack(|| {
             let out = pipeline::build_tests(&dir, Profile::Debug, &common::OPTS, &Default::default());

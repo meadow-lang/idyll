@@ -55,6 +55,9 @@
 --   Exn               exceptions, as an effect: throw, toResult, catch
 --   State             a state, as an effect: get, put, and running with one
 --   Yield             generators, as an effect: yield, and collecting a list
+--   Low               C's memory, as an effect: buffers whose lengths are in
+--                     their types, alloca, malloc and free, run on a model
+--                     of the heap (docs/LOW.md)
 --
 -- Std is not a linear module, and its signatures say little about grades:
 -- each parameter's grade is worked out from its definition, as anywhere,
