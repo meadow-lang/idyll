@@ -119,8 +119,11 @@ Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
 `idyll help` says the rest.
 
 Each release also has the formatter on its own, `idyll-fmt FILES...
-[--check]`. It is the same as `idyll fmt`, and meadowup can install it as a
-tool by itself, beside `meadow-fmt`.
+[--check]`, for meadowup to install as a tool by itself. It is the same as
+`idyll fmt`: the `idyll` executable, which acts as `idyll fmt` when started
+as `idyll-fmt`. A copy or a hard link of `idyll` under that name works, but
+a symbolic link does not, since the program is told the name of the file the
+link points to.
 
 **Stable and nightly.** The stable build is a rolling release, the tag
 `v0.1.0-alpha` and the release under it, replaced when the tag moves

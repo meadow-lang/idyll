@@ -218,8 +218,10 @@ fun asTold p k =
       exit 1
 
 -- The command this process was started with. Started as `idyll-fmt` (the
--- release ships this program under that name too, which meadowup installs
--- as a tool of its own), it is `idyll fmt`: `idyll-fmt FILES... [--check]`.
+-- release ships a copy of this program under that name too, for meadowup to
+-- install as a tool of its own), it is `idyll fmt`: `idyll-fmt FILES...
+-- [--check]`. (A symbolic link of that name is not told apart: the program
+-- is told its target's name, `currentExe`.)
 fun toolAsked () =
   if startedAs () == "idyll-fmt" then LCli.orExit (askTool (V.pushFront (LCli.arguments ()) "fmt")) else argsTool ()
 

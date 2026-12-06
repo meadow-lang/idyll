@@ -7,9 +7,11 @@
 #   idyll-fmt-<target>.tar.gz   (.zip on Windows), holding
 #     idyll-fmt             the same executable, which started under this
 #                           name is `idyll fmt`: `idyll-fmt FILES... [--check]`.
-#                           A copy, not a link (a link in a .zip is no use on
-#                           Windows). No `requires`: formatting runs no meadow.
-#                           meadowup installs it as a tool of its own.
+#                           A copy, not a link: a link in a .zip is no use on
+#                           Windows, and a symbolic link would tell the program
+#                           its target's name. No `requires`: formatting runs
+#                           no meadow. For meadowup to install as a tool of
+#                           its own.
 #
 # Asset names carry no version, so an installer finds them by the release's
 # tag alone. The release's name says which build it is: `stable <version>
