@@ -1347,6 +1347,13 @@ what the Rust REPL does (`pipeline::Session`):
 - what is wrong with an entry is drawn against the entry;
 - an entry that ends in a signature waits for its equations.
 
+On a terminal it starts as Meadow's prompt does (the `repl!`'s `start`):
+Idyll's name drawn, a welcome, and a cheat sheet of the commands and keys
+most wanted. It is coloured under Meadow's rules (`NO_COLOR`,
+`CLICOLOR_FORCE`, `CLICOLOR`, stdout a terminal). Input from a file or a
+pipe gets no banner. `:help` is the prompt's own: Lingua's list of every
+command (`helped`), then the line editor's keys.
+
 Tab completes names as the server does, Ctrl-F finds what has been
 declared, and `:type`, `:reset`, `:declarations`, `:module` (`:browse`),
 `:find`, `:time`, `:ir`, `:goals`, `:prove`, `:tactic`, `:by`, `:qed` and

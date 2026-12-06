@@ -304,7 +304,7 @@ def logo : String =
 -- Whether what is said is coloured, as Meadow's prompt decides it: never
 -- under NO_COLOR, always under CLICOLOR_FORCE, and otherwise when standard
 -- output is a terminal and CLICOLOR is not 0.
-fun colourOn () : Bool =
+fun colourOn () : Bool ! { Process | e } =
   let flag = \name -> (match getEnv name with | Just v -> not (S.isEmpty v) and v != "0" | None -> False) in
   if flag "NO_COLOR" then False
   else if flag "CLICOLOR_FORCE" then True
@@ -334,7 +334,7 @@ fun bannerIn (on : Bool) : String =
 
 -- The banner, where someone is typing: a prompt read from a file or a pipe
 -- says only what its entries do.
-fun started db (arg : String) : String = if isTerminal 0 then bannerIn (colourOn ()) else ""
+fun started db (arg : String) : String ! { Process | e } = if isTerminal 0 then bannerIn (colourOn ()) else ""
 
 -- `:help`: every command, Lingua's own among them, then the keys, at the
 -- length the banner is not.
