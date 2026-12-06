@@ -11,7 +11,7 @@
 -- drawn against the entry.
 
 use Lingua (repl!)
-use Lingua.Repl (Reply, Hit, hitName)
+use Lingua.Repl (Reply, Hit, hitName, helped)
 use Lingua.Diagnostic (Diagnostic, renderAll, whereAt, isError)
 use Lingua.Lang (Meta)
 use Idyll.Session
@@ -35,7 +35,7 @@ use Strata.Hir (Literal)
 use Idyll.Cek as Cek
 use Idyll.World as W
 use Std.St (runSt)
-use Std.Process (run, getEnv, currentPid)
+use Std.Process (run, getEnv, currentPid, isTerminal)
 use Std.Fs (writeString)
 use Std.Path as Path
 use Std.St as St
@@ -56,6 +56,7 @@ repl! {
     | declarations = declaredSoFar
     | search = searchedFor
     | commands = promptCommands
+    | start = started
     | prompt = "> "
     | history = ".idyll_history"
 }
@@ -295,8 +296,66 @@ fun declaredSoFar db file =
     match declaredIn before (sessionPrelude db 0) (\u -> stdIn db) with
     | (ds, first) -> V.concatMap (\d -> match d with | (u, name, ty) -> if u >= first and written name then [(name, ty, "")] else []) ds)
 
--- The prompt's own commands.
-def promptCommands =
+-- --- the banner and `:help` ----------------------------------------------------
+
+def logo : String =
+  "    ____    __      ____\n   /  _/___/ /_  __/ / /\n   / // __  / / / / / /\n _/ // /_/ / /_/ / / /\n/___/\\__,_/\\__, /_/_/\n          /____/"
+
+-- Whether what is said is coloured, as Meadow's prompt decides it: never
+-- under NO_COLOR, always under CLICOLOR_FORCE, and otherwise when standard
+-- output is a terminal and CLICOLOR is not 0.
+fun colourOn () : Bool =
+  let flag = \name -> (match getEnv name with | Just v -> not (S.isEmpty v) and v != "0" | None -> False) in
+  if flag "NO_COLOR" then False
+  else if flag "CLICOLOR_FORCE" then True
+  else isTerminal 1 and (match getEnv "CLICOLOR" with | Just v -> v != "0" | None -> True)
+
+fun paint (on : Bool) (code : String) (text : String) : String =
+  if on and not (S.isEmpty text) then "\u{1b}[${code}m${text}\u{1b}[0m" else text
+
+-- What the prompt says when it starts, as Meadow's does: the name, a
+-- welcome, and the commands and keys most wanted, short enough that the name
+-- is still on the screen when the prompt is. Everything else is `:help`'s.
+-- The logo bold green, the welcome bold, the commands and keys bold cyan.
+fun bannerIn (on : Bool) : String =
+  let key = paint on "1;36" in
+  S.join "\n" [
+    "",
+    paint on "1;32" (S.join "\n" (V.map (\l -> "  ${l}") (S.split "\n" logo))),
+    "",
+    "  ${paint on "1" "Welcome to the Idyll interactive environment!"}",
+    "",
+    "  ${key ":help"} commands and keys   ${key ":tour"} a tour   ${key ":t"} a type   ${key ":q"} quit",
+    "  ${key ":find"} by name or type   ${key ":prove"} proof search   ${key ":reset"} start again",
+    "  ${key "Tab"} completes   ${key "Ctrl+F"} finds a declaration   ${key "Ctrl+J"} starts a new line",
+    "  ${key "Up"}/${key "Down"} history   ${key "Ctrl+C"} drops the entry   ${key "Ctrl+D"} quits",
+    ""
+  ]
+
+-- The banner, where someone is typing: a prompt read from a file or a pipe
+-- says only what its entries do.
+fun started db (arg : String) : String = if isTerminal 0 then bannerIn (colourOn ()) else ""
+
+-- `:help`: every command, Lingua's own among them, then the keys, at the
+-- length the banner is not.
+fun helpIn (on : Bool) : String =
+  let key = paint on "1;36" in
+  S.join "\n" [
+    helped baseCommands,
+    "",
+    "  ${key "Tab"} completes names, and a command after `:`.",
+    "  ${key "Ctrl+F"} finds a declaration: by name, or by a type like ${paint on "36" "[a] -> Int"}; Enter puts it on the line.",
+    "  ${key "Enter"} enters a finished entry; an unfinished one (an open bracket, a dangling operator,",
+    "  a signature) goes on to a new line. ${key "Alt+Enter"} and ${key "Ctrl+J"} start a new line whatever the text.",
+    "  ${key "Up"}/${key "Down"} (${key "Ctrl+P"}/${key "Ctrl+N"}) move between the lines of an entry, then through the history.",
+    "  ${key "Ctrl+A"}/${key "Ctrl+E"} the line's start and end; ${key "Ctrl+W"} deletes a word, ${key "Ctrl+K"} the rest of the line, ${key "Ctrl+U"} its start.",
+    "  ${key "Ctrl+C"} drops the entry; ${key "Ctrl+D"} on an empty line quits."
+  ]
+
+-- The prompt's own commands: `:help` last, since it lists the others.
+def promptCommands = V.pushBack baseCommands ("help", "", "what this prompt does, and its keys", \db rest -> Reply.Said (helpIn (colourOn ())))
+
+def baseCommands =
   [
     ("type", "EXPR", "what an expression is, without running it", typeOfEntry),
     ("reset", "", "forget every declaration entered", \db rest -> (let u = setSessionEarlier db 0 "" in Reply.Said "")),
@@ -808,3 +867,15 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   in
   let a = assertEq (V.getOr "" said 3) "(proved)" "a variable: a case on it" in
   assertEq (V.getOr "" said 7) "(proved)" "a term: named, then a case on it"
+
+@test fun theBannerNamesIdyllAndItsKeys () =
+  let plain = bannerIn False in
+  let a = assertEq (S.contains "/___/\\__,_/\\__, /_/_/" plain, S.contains "Welcome to the Idyll interactive environment!" plain) (True, True) "the name drawn, and a welcome" in
+  let b = assertEq (V.map (\k -> S.contains k plain) [":help", ":tour", ":q", "Tab", "Ctrl+F", "Ctrl+J"]) [True, True, True, True, True, True] "the commands and keys most wanted" in
+  let c = assertEq (S.contains "\u{1b}[" plain, S.contains "\u{1b}[1;32m" (bannerIn True)) (False, True) "coloured only when asked" in
+  assertEq (V.all (\l -> S.charLength l <= 80) (S.split "\n" plain)) True "no line wider than a terminal"
+
+@test fun helpListsEveryCommandAndTheKeys () =
+  let h = helpIn False in
+  let a = assertEq (V.map (\k -> S.contains k h) [":type", ":prove", ":tour", ":quit", ":theme", "Ctrl+F", "Alt+Enter", "Ctrl+D"]) [True, True, True, True, True, True, True, True] "commands, Lingua's own, and keys" in
+  assertEq (V.any (\c -> match c with | (n, _, _, _) -> n == "help") promptCommands) True ":help is Idyll's own"
