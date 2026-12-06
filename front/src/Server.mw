@@ -261,7 +261,7 @@ fun checkedWith db file =
 
 -- The text of the module `path` of the file's package, as the session read
 -- it (what the places of its analysis are in).
-fun moduleText db file (path : [String]) : Maybe String =
+fun moduleText db file (path : [String]) =
   answered None (\() ->
     match sessionPackage db file with
     | Just pc -> if path == pc.own then Just (sessionSource db file) else M.map snd (V.find (\m -> fst m == path) pc.others)
@@ -270,7 +270,7 @@ fun moduleText db file (path : [String]) : Maybe String =
 -- The text of the module `path` of the package `package`: Std's as this
 -- compiler has it built in, another's as the session read it. (A path may
 -- name its package first.)
-fun packageText db file (package : String) (path : [String]) : Maybe String =
+fun packageText db file (package : String) (path : [String]) =
   let tail = if V.getOr "" path 0 == package then V.drop path 1 else path in
   if package == "Std" then M.map snd (V.find (\m -> fst m == S.join "." tail) D.stdModules)
   else
