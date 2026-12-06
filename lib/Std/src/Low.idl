@@ -82,7 +82,7 @@ effect Mem where
   popFrame : () -> ()
   allocaWords : (init : Int) -> (len : UInt32) -> Int
   mallocWords : (init : Int) -> (len : UInt32) -> Int
-  freeWords : (p : [1] Int) -> ()
+  freeWords : (p : Int) -> ()
   readWord : (p : Int) -> (i : UInt32) -> Int
   writeWord : (p : Int) -> (i : UInt32) -> (x : Int) -> ()
 
