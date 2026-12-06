@@ -23,7 +23,8 @@
 --
 -- A buffer holds machine integers (`UInt8`, `UInt32`, `UInt64`, or any type
 -- with an `Integer`), and arithmetic on them wraps at their width, as Idyll's
--- sized integers' does. The model keeps every element as a word, an `Int`.
+-- sized integers' does. The model keeps every element as a word, an `Int`;
+-- how a buffer is laid out in C is the C back end's business.
 
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
