@@ -1394,6 +1394,39 @@ Things to know:
   Error: the signature for f has no definition
   ```
 
+### Doc comments
+
+A declaration's **doc comment** is the run of `--` lines directly above
+it. That works for a definition, a data type, a constructor, a field, an
+effect or an operation. The editor shows it on hover, and the REPL's
+finder shows it beside the declaration's type. It is Markdown. Attributes
+(`@pub`) and a definition's signature, all of its lines, may come between
+the comment and the equation. A blank line ends it, so a comment separated
+from a declaration by one belongs to no declaration. Meadow reads its doc
+comments the same way.
+
+```
+-- shapes.idl
+
+-- The area of a shape, rounded down.
+@pub
+area : Shape -> Int
+area s = case s of
+  Circle r -> 3 * r * r
+  Square w -> w * w
+
+-- A shape, measured in whole units.
+data Shape
+  -- a circle, by its radius
+  = Circle Int
+  | Square Int
+```
+
+A file's first comment, followed by a blank line, says what the module is
+for. The built-in types (`Int`, `Float`, `String`, `Char`, `Bool`, `Type`
+and the sized numbers) are not declared in any source file, so the editor
+has its own words for them.
+
 ## Let bindings
 
 A `let` holds the same declarations, local to one expression.

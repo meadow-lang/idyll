@@ -159,11 +159,12 @@ fun diagnosticsOf db file =
 
 fun treeOf db file = answered (fst (parseIdyll "")) (\() -> fst (sessionParsed db file))
 
--- What the term at a place is: its type, as the checker found it, and,
--- of a name the file defines at the start of a line, the `--` comment above
--- its definition. A binder (a parameter, a `let`) is no term: on one, it is
--- the type the binder got, as its inlay hint says. All of it looked up in
--- the file's analysis, worked out once an edit (`Session.Analysis`).
+-- What the term at a place is: its type, as the checker found it, and the
+-- doc comment of the name, wherever it is declared (`docFor`). A binder (a
+-- parameter, a `let`) is no term: on one, it is the type the binder got, as
+-- its inlay hint says. A name with no type to show (a built-in type, say)
+-- that has a doc shows its name and the doc. All of it looked up in the
+-- file's analysis, worked out once an edit (`Session.Analysis`).
 fun hoverAt db file at =
   answered None (\() ->
     let text = sessionSource db file in
@@ -200,8 +201,138 @@ fun hoverAt db file at =
       | (_, Just d) -> Just d
       | _ -> typeFrom a at
     in
-    let doc = match named with | Just (Meta.Meta d _, _) -> if startsLine text d then docAbove text d else "" | None -> "" in
-    M.map (\p -> match p with | (place, ty) -> (place, "```idyll\n${ty}\n```" ++ (if S.isEmpty doc then "" else "\n\n" ++ doc))) typed)
+    let doc = docFor db file a text at word named in
+    match typed with
+    | Just (place, ty) -> Just (place, "```idyll\n${ty}\n```" ++ (if S.isEmpty doc then "" else "\n\n" ++ doc))
+    | None ->
+        if S.isEmpty doc then None
+        else M.map (\from -> (Meta.Meta from (from + S.byteLength word), "```idyll\n${word}\n```\n\n${doc}")) (wordStart text at))
+
+-- The doc comment of the name at byte `at` (see `docAbove`), wherever it is
+-- declared, read from the texts the session holds (never from disk, which
+-- may have moved on): this file's; another module's of the package; another
+-- package's, or Std's as this compiler has it; the prelude's; or, of a type
+-- the kernel has built in, what `builtinDocs` says of it. Std is asked for
+-- only if the file names it, as it is checked against it only then. A local
+-- name has none, nor has what names nothing (a word in a string).
+fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named =
+  let declared = \u -> if S.isEmpty word then [] else (match Surface.parsed text with | Ok p -> Rename.declarationsNamed p word | Err _ -> []) in
+  match named with
+  | Just (_, places) ->
+      -- (a name of the program's own: its declaration is the one among its
+      -- places, as a binder's place holds its whole declaration; if none
+      -- here, another module of the package declares it)
+      let decls = declared () in
+      (match V.find (\d -> V.any (\p -> holds p d) places) decls with
+       | Just (Meta.Meta d _) -> docAt text d
+       | None ->
+           -- (only a declaration is looked for elsewhere: a local is not one,
+           -- and looking would parse the module again for each of its places)
+           let isDeclared = match clickedUnique a text at with | Just u -> V.any (\x -> match x with | (du, _, _) -> du == u) a.declared | None -> False in
+           if not isDeclared then ""
+           else
+             -- (a constructor's place is its type's, which holds no
+             -- declaration of it: a declaration this file makes of the
+             -- name is it, as a module declares a name once)
+             (match V.head decls with
+              | Just (Meta.Meta d _) -> docAt text d
+              | None ->
+                  (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> []) at) with
+                   | Just (Defined.InModule path (Meta.Meta d _)) -> M.unwrapOr "" (M.map (\t -> docAt t d) (moduleText db file path))
+                   | _ -> "")))
+  | None ->
+      if M.isNone (clickedUnique a text at) then
+        -- (a signature's own name is no occurrence: its declaration is here)
+        (match V.find (\d -> holds d (Meta.Meta at at)) (declared ()) with
+         | Just (Meta.Meta d _) -> docAt text d
+         | None -> "")
+      else
+        (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> checkedWith db file) at) with
+         | Just (Defined.InPackage package path name) -> M.unwrapOr "" (M.map (\t -> declaredDoc t name) (packageText db file package path))
+         | Just _ -> ""
+         | None ->
+             -- the prelude's, or built in
+             let fromPrelude = answered "" (\() -> match sessionPrelude db 0 with | Ok p -> M.unwrapOr "" (M.map (\m -> match m with | Meta.Meta d _ -> docAt D.prelude d) (Rename.declarationNamed p word)) | Err _ -> "") in
+             if S.isEmpty fromPrelude then builtinDoc word else fromPrelude)
+
+-- Whether `outer` holds `inner`.
+fun holds (outer : Meta) (inner : Meta) : Bool =
+  match (outer, inner) with | (Meta.Meta a b, Meta.Meta c d) -> a <= c and d <= b
+
+-- The packages a name another package gives is looked up in: those the file
+-- is checked against, Std among them only if the file names it (`namesStd`),
+-- so that a hover never compiles Std for a file that does without it.
+fun checkedWith db file =
+  if namesStd db file then reachedBy db file
+  else answered [] (\() -> V.map (\d -> match d with | (_, _, c) -> c) (sessionDependencies db file))
+
+-- The text of the module `path` of the file's package, as the session read
+-- it (what the places of its analysis are in).
+fun moduleText db file (path : [String]) =
+  answered None (\() ->
+    match sessionPackage db file with
+    | Just pc -> if path == pc.own then Just (sessionSource db file) else M.map snd (V.find (\m -> fst m == path) pc.others)
+    | None -> None)
+
+-- The text of the module `path` of the package `package`: Std's as this
+-- compiler has it built in, another's as the session read it. (A path may
+-- name its package first.)
+fun packageText db file (package : String) (path : [String]) =
+  let tail = if V.getOr "" path 0 == package then V.drop path 1 else path in
+  if package == "Std" then M.map snd (V.find (\m -> fst m == S.join "." tail) D.stdModules)
+  else
+    answered None (\() ->
+      match sessionPackage db file with
+      | Just pc ->
+          M.andThen
+            (\(n : Needed) -> M.map snd (V.find (\m -> fst m == tail or fst m == path) n.modules))
+            (V.find (\(n : Needed) -> n.name == package) pc.needs)
+      | None -> None)
+
+-- The doc comment of the declaration of `name` at the top of a module's
+-- text.
+fun declaredDoc (text : String) (name : String) : String =
+  match Surface.parsed text with
+  | Ok p -> M.unwrapOr "" (M.map (\m -> match m with | Meta.Meta d _ -> docAt text d) (Rename.declarationNamed p name))
+  | Err _ -> ""
+
+-- The doc comment of whatever is declared on the line byte `at` is on.
+fun docAt (text : String) (at : Int) : String = docAbove text (lineStart text (min at (S.byteLength text)))
+
+-- Where the line byte `at` of `text` is on starts.
+fun lineStart (text : String) (at : Int) : Int =
+  if at <= 0 then 0
+  else if toInt (stringByteAt text (at - 1)) == 10 then at
+  else lineStart text (at - 1)
+
+-- What a type the language has built in is, as hover says it: the types the
+-- kernel has (`Strata.Core.builtins`) and `Type`. Every other type is
+-- declared somewhere, the prelude or Std, with its doc comment above it.
+def builtinDocs : [(String, String)] =
+  [
+    ("Int", "A 64-bit signed integer, the runtime's own machine integer: from `-9223372036854775808` to `9223372036854775807`. Arithmetic wraps around at the ends. An integer literal is an `Int` when nothing says otherwise. `Int64` is another name for it."),
+    ("Int64", "Another name for `Int`, a 64-bit signed integer."),
+    ("Int8", "An 8-bit signed integer, from `-128` to `127`. Arithmetic wraps at its width; `toInt8` converts any integer, keeping the low bits."),
+    ("Int16", "A 16-bit signed integer, from `-32768` to `32767`. Arithmetic wraps at its width; `toInt16` converts any integer, keeping the low bits."),
+    ("Int32", "A 32-bit signed integer, from `-2147483648` to `2147483647`. Arithmetic wraps at its width; `toInt32` converts any integer, keeping the low bits."),
+    ("UInt8", "An 8-bit unsigned integer, from `0` to `255`. Arithmetic wraps at its width; `toUInt8` converts any integer, keeping the low bits."),
+    ("UInt16", "A 16-bit unsigned integer, from `0` to `65535`. Arithmetic wraps at its width; `toUInt16` converts any integer, keeping the low bits."),
+    ("UInt32", "A 32-bit unsigned integer, from `0` to `4294967295`. Arithmetic wraps at its width; `toUInt32` converts any integer, keeping the low bits."),
+    ("UInt64", "A 64-bit unsigned integer, from `0` to `18446744073709551615`. Arithmetic wraps at its width; `toUInt64` converts any integer, keeping the low bits."),
+    ("Float", "A 64-bit IEEE 754 floating-point number (a double). A number literal with a point in it is a `Float` when nothing says otherwise. `Float64` is another name for it; `toFloat` converts an integer, `floor` rounds down."),
+    ("Float64", "Another name for `Float`, a 64-bit IEEE 754 floating-point number."),
+    ("Float32", "A 32-bit IEEE 754 floating-point number (a single). `toFloat32` converts a float."),
+    ("Bool", "`True` or `False`. `and` and `or` are built in and short-circuit; `not` is in `Std.Bool`."),
+    ("String", "Text: a sequence of Unicode characters, written in double quotes, `\"hello\"`, kept as UTF-8. `++` joins two; `Std.String` has the rest."),
+    ("Char", "One Unicode scalar value (not one byte), written in single quotes, `'a'`. `charCode` and `charFromCode` convert to and from its code point; `Std.Char` has the rest."),
+    ("Unit", "The type of `()`, its only value; also written `()`. What a function that is run only for what it does gives back."),
+    ("Type", "The type of types: `Int : Type`. Types are ordinary terms, so they have types too; `Type` is not its own type but lives in the next universe up."),
+    ("Grade", "The type of grades: how many times a value may be used, written in a type as `a [r]`: `0`, `1`, a range `0..1`, `∞`, or `r + s`, `r * s`."),
+    ("Effect", "The type of effects, which a function's type lists after `!`: `Int -> Int ! { Console }`."),
+    ("Div", "The effect of maybe never finishing. A recursive definition the checker cannot show terminates has it, and so does anything that calls it.")
+  ]
+
+fun builtinDoc (name : String) : String = M.unwrapOr "" (M.map snd (V.find (\b -> fst b == name) builtinDocs))
 
 -- The signature `text` gives `name`, as it is written: its line, and the
 -- lines after it that go on with it (indented).
@@ -223,14 +354,24 @@ fun wordStart (text : String) (at : Int) : Maybe Int =
 -- Whether byte `at` of `text` starts a line: where a declaration is.
 fun startsLine (text : String) (at : Int) : Bool = at == 0 or S.drop (S.take text at) (at - 1) == "\n"
 
--- The `--` comment just above the line byte `at` is on, its markers taken
--- off: what a definition says of itself. Attributes (`@test`) between the
--- comment and the definition are passed over.
+-- The doc comment of what is declared on the line byte `at` is on: the run
+-- of `--` lines just above it, their markers taken off (Markdown, as an
+-- editor shows it). Attributes (`@pub`, `@test`) between the comment and the
+-- declaration are passed over, and so is a definition's signature, all its
+-- lines, above its equation. A blank line ends the run: a comment above one
+-- is not the declaration's. As Meadow's server reads its doc comments.
 fun docAbove (text : String) (at : Int) : String =
-  let lines = S.split "\n" (S.take text at) in
+  let lines = V.map (\l -> S.trimEnd l) (S.split "\n" (S.take text at)) in
   let above0 = V.reverse (V.take lines (V.len lines - 1)) in
-  -- (a definition is bound at its equation: its signature is passed over)
-  let above = if isSignature (V.getOr "" above0 0) then V.drop above0 1 else above0 in
+  -- (a definition is bound at its equation: its signature is passed over,
+  -- and the indented lines it goes on with)
+  let going = V.takeWhile (\l -> (S.startsWith " " l or S.startsWith "\t" l) and not (S.startsWith "--" (S.trim l))) above0 in
+  let past = V.drop above0 (V.len going) in
+  -- (the signature of what this line declares, not of another declaration
+  -- just above it)
+  let declaring = V.getOr "" (S.split " " (V.getOr "" (S.split "\n" (S.drop text at)) 0)) 0 in
+  let sig = V.getOr "" past 0 in
+  let above = if isSignature sig and V.getOr "" (S.split " " sig) 0 == declaring then V.drop past 1 else above0 in
   let kept =
     V.foldl
       (\acc l ->
@@ -646,6 +787,14 @@ fun listed (field : String) (reply : Maybe Json) : [Json] =
     "Twice n.\n(or more)"
     "the comment above, past the attribute and the signature, not the one before the blank line"
 
+@test fun aDocIsFoundPastASignatureOfSeveralLines () =
+  let text = "-- Twice n.\ndouble : Int\n  -> Int\ndouble n = n + n\n\ndata Shape\n  -- round\n  = Circle Int\n  | Square Int\n" in
+  let a = assertEq (docAbove text 34) "Twice n." "past the signature's lines" in
+  let b = assertEq (docAt text 78) "round" "a constructor of its own line" in
+  let c = assertEq (docAt text 93) "" "and one with none" in
+  let d = assertEq (docAbove "@native\nfoo : Int\n  -> Int\nbar x = x\n" 27) "" "a signature of another name is no doc of bar's" in
+  assertEq (docAt "x" 40) "" "past the end of the text: none"
+
 @test fun aParameterSaysTheTypeItGot () =
   let text = "f : Int -> Int\nf n = let m = n + 1 in m\n" in
   let said = told [opening "file:///a.idl" text, asking 1 "textDocument/inlayHint" (inFile "file:///a.idl")] serveServer in
@@ -836,6 +985,47 @@ fun wentTo (reply : Maybe Json) : Maybe (String, Json, Json) =
       let p = assertEq (published said) (Just 0) "Std's own module checks" in
       let shown = M.andThen (J.path ["result", "contents", "value"]) (V.get said 1) in
       assertEq (M.map (\v -> match v with | J.Json.String s -> S.contains "withDefault : " s | _ -> False) shown) (Just True) "withDefault's type"
+
+-- What a hover said, as Markdown; "" if it said nothing.
+fun hoverShown (reply : Maybe Json) : String =
+  match M.andThen (J.path ["result", "contents", "value"]) reply with
+  | Just (J.Json.String s) -> s
+  | _ -> ""
+
+-- A name shows its doc comment wherever it is declared: Std, the prelude
+-- (a type, and a constructor, which its type's line declares), another
+-- module of the package, or, of a type the language has built in, what the
+-- server says of it. A parameter shows none: the comment above its line is
+-- the definition's.
+@test fun aNameShowsItsDocWhereverItIsDeclared () =
+  let uri = "file:///hover-docs.idl" in
+  let text = "use Std.Maybe (withDefault)\n\n-- The answer.\nx : Maybe Int\nx = Nothing\n\nf : Int -> Int\nf n = withDefault n x\n" in
+  let said = told [opening uri text, hovering 1 uri 7 8, hovering 2 uri 3 5, hovering 3 uri 4 5, hovering 4 uri 3 11, hovering 5 uri 7 2, hovering 6 uri 7 20] serveServer in
+  let shown = \i -> hoverShown (V.get said i) in
+  let a = assertEq (S.contains "What is there, or `default`." (shown 1)) True "Std's withDefault: Maybe.idl's comment" in
+  let b = assertEq (S.contains "may not be there" (shown 2), S.contains "may not be there" (shown 3)) (True, True) "the prelude's Maybe, and its Nothing" in
+  let c = assertEq (S.contains "64-bit signed integer" (shown 4)) True "Int, built in" in
+  let d = assertEq (S.contains "The answer." (shown 5)) False "f's parameter: no doc" in
+  let e = assertEq (S.contains "The answer." (shown 6)) True "x, declared in the file" in
+  let dir = "target/lsp-hover-docs" in
+  let m = createDirAll (dir ++ "/src") in
+  let t = writeString (dir ++ "/Idyll.toml", "[package]\nname = \"hoverdocs\"\nversion = \"0.1.0\"\n") in
+  let h = writeString (dir ++ "/src/Helper.idl", "-- Helper's own.\n\n-- Twice `n`.\n@pub\ndouble : Int\n  -> Int\ndouble n = n + n\n") in
+  let mine = "file://" ++ dir ++ "/src/Main.idl" in
+  let other = told [opening mine "use Helper (double)\n\nx : Int\nx = double 2\n", hovering 1 mine 3 4] serveServer in
+  assertEq (hoverShown (V.get other 1)) "```idyll\ndouble : Int -> Int\n```\n\nTwice `n`." "Helper's double: its type and, past all its signature, its doc"
+
+-- A data type the file declares, and a constructor on its line, show the
+-- type's doc; a signature's own name, the definition's; a word in a string
+-- names nothing, and shows none.
+@test fun aTypeTheFileDeclaresShowsItsDoc () =
+  let uri = "file:///hover-types.idl" in
+  let text = "-- A shape.\ndata Shape = Circle Int | Square Int\n\n-- The area.\narea : Shape -> Int\narea s = case s of\n  Circle r -> r\n  Square w -> w\n\nlabel : String\nlabel = \"Maybe\"\n" in
+  let said = told [opening uri text, hovering 1 uri 4 8, hovering 2 uri 6 3, hovering 3 uri 4 1, hovering 4 uri 10 10] serveServer in
+  let shown = \i -> hoverShown (V.get said i) in
+  let a = assertEq (S.contains "A shape." (shown 1), S.contains "A shape." (shown 2)) (True, True) "Shape, and its Circle" in
+  let b = assertEq (S.contains "The area." (shown 3)) True "area's signature's own name" in
+  assertEq (S.contains "may not be there" (shown 4)) False "\"Maybe\", a string"
 
 -- Std's directory is found however a path to it is spelled; but a path
 -- with no drive keeps its case, as a Linux one is told apart by it.

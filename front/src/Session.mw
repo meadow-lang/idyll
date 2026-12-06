@@ -621,6 +621,10 @@ fun shownIn (a : Analysis) (ty : Core) : String = C.shown a.linear (solvedIn a.s
         M.map (\d -> (d, places)) (V.head places)
   | None -> None
 
+-- The unique of the name written at byte `at` of a file, if one is: none in
+-- a string, a comment, or a signature's own name, which is no occurrence.
+@pub fun clickedUnique (a : Analysis) (text : String) (at : Int) : Maybe Int = M.map fst (clickedIn a text (at + a.base))
+
 -- `clickedAt`, from an analysis.
 fun clickedIn (a : Analysis) (text : String) (at : Int) : Maybe (Int, Meta) =
   let named =

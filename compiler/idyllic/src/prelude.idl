@@ -1,14 +1,23 @@
 @linear
 
+-- A list: `Nil`, the empty one, or `x :: xs`, an `x` in front of the list
+-- `xs`. `::` is infix and associates to the right: `1 :: 2 :: Nil`.
+-- `Std.Collections.List` has what works on one.
 @seq(nil = Nil, cons = (::))
 data List a = Nil | (::) a (List a)
 
+-- An `a` that may not be there: `Nothing`, or `Just` one. `Std.Maybe` has
+-- what works on one.
 @derive(Display, Debug, PartialEq, PartialOrd)
 data Maybe a = Nothing | Just a
 
+-- What may go wrong: `Ok` with the answer, or `Err` with what went wrong.
+-- `Std.Result` has what works on one.
 @derive(Display, Debug, PartialEq, PartialOrd)
 data Result e a = Err e | Ok a
 
+-- A pair, written as a tuple in a term, a pattern and a type alike:
+-- `(1, "one") : (Int, String)`. A longer tuple is pairs nested to the right.
 data Pair a b = Pair a b
 
 use List.*
@@ -175,6 +184,8 @@ escaped c = if charCode c == 34 then backslashed 34 else if charCode c == 92 the
 backslashed : (k : [] Int) -> String
 backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k :: Nil))
 
+-- An array: elements in a row, each found by its index from 0 in constant
+-- time, written `#[1, 2, 3]`. `Std.Collections.Array` has what works on one.
 @native
 Array : Type -> Type
 
