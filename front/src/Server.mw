@@ -222,9 +222,12 @@ fun hoverIn db file at (here : String) =
 -- built in, what `builtinDocs` says of it. A local name (a parameter, a
 -- `let`) has none: what is above its line is the definition around it.
 fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named (here : String) =
-  match named with
-  | Just (Meta.Meta d _, _) -> if opensDeclaration text d then docAt text d else ""
-  | None ->
+  -- (a name of the package's own has its first place in this file as its
+  -- place here, which is its declaration only if this file declares it:
+  -- otherwise it is looked for where it is defined)
+  let own = match named with | Just (Meta.Meta d _, _) -> if opensDeclaration text d then docAt text d else "" | None -> "" in
+  if not (S.isEmpty own) then own
+  else
       (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> reachedBy db file) at) with
        | Just (Defined.Here (Meta.Meta d _)) -> if opensDeclaration text d then docAt text d else ""
        | Just (Defined.InModule path (Meta.Meta d _)) ->
