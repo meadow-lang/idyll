@@ -369,7 +369,7 @@ fun keysIn (on : Bool) : [String] =
 
 -- `:help` and `:h` themselves.
 def helpCommands =
-  V.map (\c -> match c with | (n, a, about, _) -> (n, a, about, \db rest -> Reply.Said (helpIn (colourOn ()))))) helpRows
+  V.map (\c -> match c with | (n, a, about, _) -> (n, a, about, \db rest -> Reply.Said (helpIn (colourOn ())))) helpRows
 
 -- The prompt's own commands: `:help` and `:h` last, since they list the
 -- others.
