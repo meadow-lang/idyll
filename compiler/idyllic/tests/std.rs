@@ -998,3 +998,85 @@ fn hash_tables() {
         "a hundred entries, through growing, and one deleted"
     );
 }
+
+/// `Std.Low`: C's memory as the effect `Mem`, its buffers' lengths in their
+/// types, run by `runMem` against a model of the heap written in Idyll.
+const LOW: &str = "use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, length, toList, withFrame, runMem, runMemFrom, emptyHeap, live, contents, leaked, describe)\n\
+                   use Std.Result (withDefault)\n\n\
+                   said : {a : Type} -> (r : Result Fault a) -> String\nsaid (Ok x) = \"ok\"\nsaid (Err f) = describe f\n\n";
+
+#[test]
+fn low_buffers_are_allocated_read_written_and_freed() {
+    // a buffer on the heap, and one in a frame, which ends with it
+    let src = format!(
+        "{LOW}roundTrip : () -> (UInt32, UInt32, List UInt8) ! Mem\nroundTrip u =\n  let b : Buffer UInt32 3 = malloc 7 3 in\n  let w = update b 1 40 in\n  \
+         let x = index b 0 + index b 1 in\n  let n = length b in\n  let v = free b in\n  \
+         let s = withFrame (\\(u : ()) -> let t : Buffer UInt8 2 = alloca 9 2 in let w = update t 0 1 in toList t) in\n  (x, n, s)\n\n\
+         withDefault (0, 0, Nil) (runMem roundTrip)\n"
+    );
+    assert_eq!(value(&src), "(47, 3, 1 :: 9 :: Nil)");
+}
+
+#[test]
+fn low_sums_a_buffer_as_its_specification_does() {
+    // docs/LOW.md's example: a buffer's sum, held to a list's, wrapping at
+    // 2^32 as `UInt32`'s `+` does
+    let src = format!(
+        "{LOW}spec : List UInt32 -> UInt32\nspec Nil = 0\nspec (x :: xs) = x + spec xs\n\n\
+         sum : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> UInt32 ! Mem\nsum b = go b 0 0\n\n\
+         @terminating\ngo : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem\n\
+         go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc\n\n\
+         @terminating\nfill : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem\n\
+         fill b i = if i < len then (let u = update b i (i * i) in fill b (i + 1)) else ()\n\n\
+         squares : (n : UInt32) -> (UInt32, Bool) ! Mem\nsquares n =\n  let b : Buffer UInt32 n = malloc 0 n in\n  let u = fill b 0 in\n  \
+         let s = sum b in\n  let ok = s == spec (toList b) in\n  let v = free b in\n  (s, ok)\n\n\
+         wrapped : () -> UInt32 ! Mem\nwrapped u =\n  let b : Buffer UInt32 3 = malloc 2147483648 3 in\n  let s = sum b in\n  let v = free b in\n  s\n\n\
+         case withDefault (0, False) (runMem (\\(u : ()) -> squares 10)) of\n  (s, ok) -> (s, ok, withDefault 0 (runMem wrapped))\n"
+    );
+    assert_eq!(value(&src), "(285, True, 2147483648)");
+}
+
+#[test]
+fn low_faults_are_caught_by_the_model() {
+    // unverified: a use after a free or after a frame, an index out of
+    // bounds, ends the run with what went wrong
+    let src = format!(
+        "{LOW}afterFree : () -> UInt32 ! Mem\nafterFree u = let b : Buffer UInt32 2 = malloc 7 2 in let v = free b in index b 0\n\n\
+         outOfBounds : () -> UInt32 ! Mem\noutOfBounds u = let b : Buffer UInt32 2 = malloc 7 2 in index b 2\n\n\
+         twiceFreed : () -> () ! Mem\ntwiceFreed u = let b : Buffer UInt32 2 = malloc 7 2 in let v = free b in free b\n\n\
+         escaped : () -> UInt32 ! Mem\nescaped u = let b = withFrame (\\(u : ()) -> (alloca 5 3 : Buffer UInt32 3)) in index b 0\n\n\
+         noFrame : () -> UInt32 ! Mem\nnoFrame u = let b : Buffer UInt32 1 = alloca 5 1 in index b 0\n\n\
+         onTheStack : () -> () ! Mem\nonTheStack u = withFrame (\\(u : ()) -> let b : Buffer UInt32 1 = alloca 5 1 in free b)\n\n\
+         (said (runMem afterFree), said (runMem outOfBounds), said (runMem twiceFreed), said (runMem escaped), said (runMem noFrame), said (runMem onTheStack), runMem outOfBounds == Err (Fault.OutOfBounds 0 2 2))\n"
+    );
+    assert_eq!(
+        value(&src),
+        "(\"buffer 0 used after it was freed\", \"index 2 out of bounds of buffer 0, of length 2\", \"buffer 0 used after it was freed\", \
+         \"buffer 0 used after its frame was popped\", \"no frame pushed to allocate in or pop\", \"buffer 0 freed, but alloca made it\", True)"
+    );
+}
+
+#[test]
+fn low_memory_is_looked_into_after_a_run() {
+    // what a buffer holds, whether it is live, and what was never freed
+    let src = format!(
+        "{LOW}leaky : () -> Buffer UInt32 2 ! Mem\nleaky u =\n  let b : Buffer UInt32 2 = malloc 3 2 in\n  let c : Buffer UInt32 2 = malloc 4 2 in\n  \
+         let v = update b 1 8 in\n  let w = free c in\n  b\n\n\
+         case runMemFrom emptyHeap leaky of\n  (Ok b, h) -> (live h b, contents h b, leaked h)\n  (Err f, h) -> (False, Nil, Nil)\n"
+    );
+    assert_eq!(value(&src), "(True, 3 :: 8 :: Nil, 0 :: Nil)");
+}
+
+#[test]
+fn low_free_takes_its_handle_once() {
+    // a handle held once is freed once: freeing it twice is a usage error,
+    // with nothing to run
+    let low = "use Std.Low (Mem, Buffer, free)\n\n";
+    assert_eq!(value(&format!("{low}once : (b : [1] Buffer UInt32 2) -> () ! Mem\nonce b = free b\n\n1\n")), "1");
+    assert!(
+        rejected(&format!("{low}twice : (b : [1] Buffer UInt32 2) -> () ! Mem\ntwice b = let u = free b in free b\n\n1\n"))
+            .iter()
+            .any(|m| m.contains("usage")),
+        "freed twice"
+    );
+}
