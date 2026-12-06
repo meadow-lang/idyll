@@ -250,7 +250,7 @@ end.
 yet: the model catches what later steps will prove away, as the program
 runs. `examples/buffers/` is the worked program: the sum above, held to
 `spec`, a reverse through scratch space in a frame, and the faults caught.
-It runs on the machine, on Glade and on Silo, with no C compiler.
+It runs on the reference machine and on Glade, with no C compiler.
 
 ```idyll
 use Std.Low (Mem, Buffer, index, malloc, free, runMem)
@@ -277,16 +277,20 @@ What it has:
 - the model: `Heap`, every block ever made by address, each with its
   `Origin` (`Stack` or `Malloc`), its `Status` (`Live`, `Freed` or
   `Popped`) and its words; and the frames pushed, each with the blocks
-  `alloca` made in it. `live`, `contents` and `disjoint` are the ghost
-  vocabulary's first three, as ordinary functions of a `Heap`, and
-  `leaked` lists what `malloc` made and nothing freed;
+  `alloca` made in it. A block that has ended keeps its address but not
+  its words. `live` and `contents` are the ghost vocabulary's first two,
+  as ordinary functions of a `Heap`; `disjoint` needs none, as two
+  buffers are apart exactly when their addresses differ (addresses are
+  never reused, and there are no buffers within buffers yet); `leaked`
+  lists what `malloc` made and nothing freed;
 - `runMem`, the handler, from empty memory, and `runMemFrom`, from a heap
   given, which also gives back the heap left. A run stops at its first
   `Fault`: `Freed` (a use after a free, a second free among them),
   `Popped` (a use after the buffer's frame was popped), `OutOfBounds`,
   `NotMalloced` (a free of what `alloca` made), `NoFrame` (an `alloca` or
-  `popFrame` with no frame pushed), `Wild` (an address no buffer was at).
-  `describe` says each in words.
+  `popFrame` with no frame pushed), `Wild` (an address no buffer was at),
+  `TooBig` (a length past `maxWords`, 2^24: a length that wrapped, say,
+  where C's `malloc` would give back NULL). `describe` says each in words.
 
 The choices it made, in place of questions this note left open:
 
@@ -320,6 +324,8 @@ The choices it made, in place of questions this note left open:
   type, so a handle held once, by a binder of grade `1`, is freed at most
   once, while one held freely, as a `let` holds what it binds, may still
   be freed twice. The model catches that one as it runs, as `Freed`.
+  A read counts as a use too, so a handle held at `[1]` can only be
+  given to `free`: reading it and then freeing it is two uses.
   Threading a handle through every operation was left out: it would make
   every read give the buffer back, as `MArray`'s do, and step 3 proves
   liveness anyway.
@@ -332,6 +338,15 @@ The choices it made, in place of questions this note left open:
   why it ended.
 - **A leak is not a fault.** A run that ends with blocks still allocated
   ends normally; `runMemFrom` and `leaked` show them.
+- **Frames and other effects.** A body that another effect, handled inside
+  `runMem`, cuts short (an exception caught there) leaves its frame pushed:
+  C has no such exit, and `withFrame` says so rather than make one up.
+
+Left for step 2: `Buffer`'s constructor is public, as Std's constructors
+are, so `Buffer.Buffer [p]` can claim any length. That is harmless while
+the model checks every index against the block's own length, and unsound
+once `i < len` is a proof: step 2 must hide the constructor, or check the
+length against the block where a buffer is made.
 
 ## Open questions
 

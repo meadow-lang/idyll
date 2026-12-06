@@ -1047,12 +1047,14 @@ fn low_faults_are_caught_by_the_model() {
          escaped : () -> UInt32 ! Mem\nescaped u = let b = withFrame (\\(u : ()) -> (alloca (5 : UInt32) 3)) in index b 0\n\n\
          noFrame : () -> UInt32 ! Mem\nnoFrame u = let b = alloca (5 : UInt32) 1 in index b 0\n\n\
          onTheStack : () -> () ! Mem\nonTheStack u = withFrame (\\(u : ()) -> let b = alloca (5 : UInt32) 1 in free b)\n\n\
-         (said (runMem afterFree), said (runMem outOfBounds), said (runMem twiceFreed), said (runMem escaped), said (runMem noFrame), said (runMem onTheStack), runMem outOfBounds == Err (Fault.OutOfBounds 0 2 2))\n"
+         wrapped : () -> UInt32 ! Mem\nwrapped u = let b = malloc (5 : UInt32) ((0 : UInt32) - 1) in index b 0\n\n\
+         (said (runMem afterFree), said (runMem outOfBounds), said (runMem twiceFreed), said (runMem escaped), said (runMem noFrame), said (runMem onTheStack), said (runMem wrapped), runMem outOfBounds == Err (Fault.OutOfBounds 0 2 2))\n"
     );
     assert_eq!(
         value(&src),
         "(\"buffer 0 used after it was freed\", \"index 2 out of bounds of buffer 0, of length 2\", \"buffer 0 used after it was freed\", \
-         \"buffer 0 used after its frame was popped\", \"no frame pushed to allocate in or pop\", \"buffer 0 freed, but alloca made it\", True)"
+         \"buffer 0 used after its frame was popped\", \"no frame pushed to allocate in or pop\", \"buffer 0 freed, but alloca made it\", \
+         \"a buffer of 4294967295 words is more than the model holds\", True)"
     );
 }
 

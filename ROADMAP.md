@@ -1145,12 +1145,17 @@ shows a type.
   KaRaMeL, which HACL\* and EverCrypt are written in. Idyll stays high level:
   this is a fenced-off part of it, provably safe, not a second way to write
   everything. The design, with a worked example, the C it compiles to, an
-  order of work and the open questions, is `docs/LOW.md`. Five pieces:
+  order of work and the open questions, is `docs/LOW.md`. Step 1 is done
+  (2026-12-06): `Std.Low`, the effect and a model of memory that runs it,
+  catching at run time what later steps prove away (`docs/LOW.md`, "Step 1,
+  as built"; `examples/buffers`). Five pieces:
   - **A `Mem` effect**: stack frames and heap regions, `alloca`, `malloc`
     and `free`, buffers whose lengths are in their types, reads and writes
     through pointers, machine integers of fixed widths.
-  - **Linear handles.** `free` takes a buffer's handle at `[1]`, so a use
-    after a free, or two frees, is a type error with nothing to prove.
+  - **Linear handles.** `free` takes a buffer's handle at `[1]`, so a
+    handle held once is freed once. As built, `Buffer` is not a linear
+    type: a handle held freely can still be freed twice, which the model
+    catches as it runs, until handles are threaded or proofs take over.
   - **Proofs for the rest**, erased at grade `0`: that a buffer is live,
     that two are disjoint, that an index is in bounds, which regions a
     function modifies. They come as pre- and postconditions on `Mem`'s
