@@ -32,9 +32,11 @@ use Std.Collections.Vector as V
 -- --- buffers -----------------------------------------------------------------
 
 -- A pointer to `len` elements of type `a`, its length in its type. The
--- `Int` is where it is: its block's address in the model.
+-- `Int` is where it is: its block's address in the model. It is boxed,
+-- `Int []`, so that a handle held once, as `free` holds it, still gives an
+-- address to use as often as the model needs.
 @pub
-data Buffer (a : Type) (len : UInt32) = Buffer Int
+data Buffer (a : Type) (len : UInt32) = Buffer (Int [])
 
 -- What went wrong, when the model catches a program at it. Each names the
 -- buffer by its address.
@@ -88,12 +90,12 @@ effect Mem where
 -- popped.
 @pub
 alloca : {a : Type} -> Integer a => (init : a) -> (len : UInt32) -> Buffer a len ! Mem
-alloca init len = Buffer.Buffer (allocaWords (toInt init) len)
+alloca init len = let p = allocaWords (toInt init) len in Buffer.Buffer [p]
 
 -- `len` elements, each `init`, on the heap: live until they are freed.
 @pub
 malloc : {a : Type} -> Integer a => (init : a) -> (len : UInt32) -> Buffer a len ! Mem
-malloc init len = Buffer.Buffer (mallocWords (toInt init) len)
+malloc init len = let p = mallocWords (toInt init) len in Buffer.Buffer [p]
 
 -- The buffer `malloc` made, given back. It takes its handle once, `[1]`: a
 -- caller that holds the handle once, as a linear binder does, cannot free
@@ -101,17 +103,17 @@ malloc init len = Buffer.Buffer (mallocWords (toInt init) len)
 -- catches that as it runs.
 @pub
 free : {a : Type} -> {len : UInt32} -> (b : [1] Buffer a len) -> () ! Mem
-free (Buffer.Buffer p) = freeWords p
+free (Buffer.Buffer bp) = let [p] = bp in freeWords p
 
 -- The element at `i`.
 @pub
 index : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> a ! Mem
-index (Buffer.Buffer p) i = fromInt (readWord p i)
+index (Buffer.Buffer bp) i = let [p] = bp in fromInt (readWord p i)
 
 -- `x`, written at `i`.
 @pub
 update : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (x : a) -> () ! Mem
-update (Buffer.Buffer p) i x = writeWord p i (toInt x)
+update (Buffer.Buffer bp) i x = let [p] = bp in writeWord p i (toInt x)
 
 -- How many elements: what the type says.
 @pub
@@ -169,7 +171,7 @@ emptyHeap = Heap.Heap V.empty Nil
 -- Whether `b` may still be used in `h`.
 @pub
 live : {a : Type} -> {len : UInt32} -> (h : Heap) -> (b : Buffer a len) -> Bool
-live h (Buffer.Buffer p) = case liveBlock p h of
+live h (Buffer.Buffer bp) = let [p] = bp in case liveBlock p h of
   Ok found -> True
   Err f -> False
 
@@ -177,14 +179,14 @@ live h (Buffer.Buffer p) = case liveBlock p h of
 -- ended; nothing, if no buffer was ever there.
 @pub
 contents : {a : Type} -> {len : UInt32} -> Integer a => (h : Heap) -> (b : Buffer a len) -> List a
-contents h (Buffer.Buffer p) = case blockAt p h of
+contents h (Buffer.Buffer bp) = let [p] = bp in case blockAt p h of
   Nothing -> Nil
   Just (Block.Block origin status words) -> V.toList (V.map (\(w : Int) -> fromInt w) words)
 
 -- Whether two buffers are apart: in the model, different blocks.
 @pub
 disjoint : {a b : Type} -> {n m : UInt32} -> (x : Buffer a n) -> (y : Buffer b m) -> Bool
-disjoint (Buffer.Buffer p) (Buffer.Buffer q) = p != q
+disjoint (Buffer.Buffer bp) (Buffer.Buffer bq) = let [p] = bp in let [q] = bq in p != q
 
 -- The addresses of what `malloc` made and nothing freed: what a program
 -- that ended with `h` leaked.

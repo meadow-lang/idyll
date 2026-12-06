@@ -298,8 +298,10 @@ The choices it made, in place of questions this note left open:
   rest of Idyll has is the one that runs. Whether `+` demands that proof
   once there is a solver, with wrapping spelled out, is still open.
 - **The length in the type** is a `UInt32`, a value, not a `Nat`:
-  `data Buffer (a : Type) (len : UInt32) = Buffer Int`, the `Int` being
-  the block's address in the model. A function that needs the length at
+  `data Buffer (a : Type) (len : UInt32) = Buffer (Int [])`, the `Int`
+  being the block's address in the model, boxed so that a handle held
+  once (as `free` holds it) still gives its address to use as often as
+  the model needs. A function that needs the length at
   run time takes it as `{len : [] UInt32}`, as `sum` does, and the C
   version gets it as an argument, as the C above shows. Why: it is the
   type C has for it, and what a loop counter is compared with. A `Nat`
