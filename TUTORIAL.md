@@ -1407,6 +1407,7 @@ comments the same way.
 
 ```
 -- shapes.idl
+
 -- The area of a shape, rounded down.
 @pub
 area : Shape -> Int
@@ -1416,15 +1417,15 @@ area s = case s of
 
 -- A shape, measured in whole units.
 data Shape
-  -- `r` is the radius
+  -- a circle, by its radius
   = Circle Int
   | Square Int
 ```
 
 A file's first comment, followed by a blank line, says what the module is
 for. The built-in types (`Int`, `Float`, `String`, `Char`, `Bool`, `Type`
-and the sized numbers) are declared nowhere, so the editor has its own
-words for them.
+and the sized numbers) are not declared in any source file, so the editor
+has its own words for them.
 
 ## Let bindings
 

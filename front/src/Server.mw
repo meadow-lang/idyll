@@ -11,7 +11,7 @@ use Idyll.Session
 use Idyll.Syntax (parseIdyll)
 use Std.Exn (toResult)
 use Std.Result.Result.*
-use Lingua.Lsp (pathOf, Asked, rangeIn, rangeJson, lineStarts, uriOf, positionIn, locationIn, hoverReply)
+use Lingua.Lsp (pathOf, Asked, rangeIn, rangeJson, lineStarts, uriOf, positionIn, locationIn)
 use Idyll.Surface as Surface
 use Idyll.Rename as Rename
 use Lingua.Lang (Meta)
@@ -159,21 +159,13 @@ fun diagnosticsOf db file =
 
 fun treeOf db file = answered (fst (parseIdyll "")) (\() -> fst (sessionParsed db file))
 
--- `textDocument/hover`, answered here rather than by Lingua's `hover`, which
--- is not told where the file is: a name another module of the package
--- defines has its doc comment read from that module's file.
-fun hoverAsked db (a : Asked) = hoverReply a.text (hoverIn db a.file a.offset (pathOf (uriOf a.docs a.file)))
-
-fun hoverAt db file at = hoverIn db file at ""
-
 -- What the term at a place is: its type, as the checker found it, and the
 -- doc comment of the name, wherever it is declared (`docFor`). A binder (a
 -- parameter, a `let`) is no term: on one, it is the type the binder got, as
 -- its inlay hint says. A name with no type to show (a built-in type, say)
 -- that has a doc shows its name and the doc. All of it looked up in the
--- file's analysis, worked out once an edit (`Session.Analysis`); `here` is
--- the file's path, if it is known.
-fun hoverIn db file at (here : String) =
+-- file's analysis, worked out once an edit (`Session.Analysis`).
+fun hoverAt db file at =
   answered None (\() ->
     let text = sessionSource db file in
     let a = sessionAnalysis db file in
@@ -209,7 +201,7 @@ fun hoverIn db file at (here : String) =
       | (_, Just d) -> Just d
       | _ -> typeFrom a at
     in
-    let doc = docFor db file a text at word named here in
+    let doc = docFor db file a text at word named in
     match typed with
     | Just (place, ty) -> Just (place, "```idyll\n${ty}\n```" ++ (if S.isEmpty doc then "" else "\n\n" ++ doc))
     | None ->
@@ -217,32 +209,78 @@ fun hoverIn db file at (here : String) =
         else M.map (\from -> (Meta.Meta from (from + S.byteLength word), "```idyll\n${word}\n```\n\n${doc}")) (wordStart text at))
 
 -- The doc comment of the name at byte `at` (see `docAbove`), wherever it is
--- declared: in this file; in another module of the package; in another
--- package, Std among them; in the prelude; or, of a type the language has
--- built in, what `builtinDocs` says of it. A local name (a parameter, a
--- `let`) has none: what is above its line is the definition around it.
-fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named (here : String) =
-  -- (a name of the package's own has its first place in this file as its
-  -- place here, which is its declaration only if this file declares it:
-  -- otherwise it is looked for where it is defined)
-  let own = match named with | Just (Meta.Meta d _, _) -> if opensDeclaration text d then docAt text d else "" | None -> "" in
-  if not (S.isEmpty own) then own
-  else
-      (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> reachedBy db file) at) with
-       | Just (Defined.Here (Meta.Meta d _)) -> if opensDeclaration text d then docAt text d else ""
-       | Just (Defined.InModule path (Meta.Meta d _)) ->
-           (match M.andThen (\root -> moduleFileIn root path) (packageRoot (Path.parent here)) with
-            | Just f -> docAt (readToStringOr "" f) d
-            | None -> "")
-       | Just (Defined.InPackage package path name) ->
-           (match packageModule here package path with
-            | Just (_, t) -> declaredDoc t name
-            | None -> "")
+-- declared, read from the texts the session holds (never from disk, which
+-- may have moved on): this file's; another module's of the package; another
+-- package's, or Std's as this compiler has it; the prelude's; or, of a type
+-- the kernel has built in, what `builtinDocs` says of it. Std is asked for
+-- only if the file names it, as it is checked against it only then. A local
+-- name has none, nor has what names nothing (a word in a string).
+fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named =
+  let declared = \u -> if S.isEmpty word then [] else (match Surface.parsed text with | Ok p -> Rename.declarationsNamed p word | Err _ -> []) in
+  match named with
+  | Just (_, places) ->
+      -- (a name of the program's own: its declaration is the one among its
+      -- places, as a binder's place holds its whole declaration; if none
+      -- here, another module of the package declares it)
+      (match V.find (\d -> V.any (\p -> holds p d) places) (declared ()) with
+       | Just (Meta.Meta d _) -> docAt text d
        | None ->
-           if S.isEmpty word then ""
+           -- (only a declaration is looked for elsewhere: a local is not one,
+           -- and looking would parse the module again for each of its places)
+           let isDeclared = match clickedUnique a text at with | Just u -> V.any (\x -> match x with | (du, _, _) -> du == u) a.declared | None -> False in
+           if not isDeclared then ""
            else
+             (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> []) at) with
+              | Just (Defined.InModule path (Meta.Meta d _)) -> M.unwrapOr "" (M.map (\t -> docAt t d) (moduleText db file path))
+              | _ -> ""))
+  | None ->
+      if M.isNone (clickedUnique a text at) then
+        -- (a signature's own name is no occurrence: its declaration is here)
+        (match V.find (\d -> holds d (Meta.Meta at at)) (declared ()) with
+         | Just (Meta.Meta d _) -> docAt text d
+         | None -> "")
+      else
+        (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> checkedWith db file) at) with
+         | Just (Defined.InPackage package path name) -> M.unwrapOr "" (M.map (\t -> declaredDoc t name) (packageText db file package path))
+         | Just _ -> ""
+         | None ->
+             -- the prelude's, or built in
              let fromPrelude = answered "" (\() -> match sessionPrelude db 0 with | Ok p -> M.unwrapOr "" (M.map (\m -> match m with | Meta.Meta d _ -> docAt D.prelude d) (Rename.declarationNamed p word)) | Err _ -> "") in
              if S.isEmpty fromPrelude then builtinDoc word else fromPrelude)
+
+-- Whether `outer` holds `inner`.
+fun holds (outer : Meta) (inner : Meta) : Bool =
+  match (outer, inner) with | (Meta.Meta a b, Meta.Meta c d) -> a <= c and d <= b
+
+-- The packages a name another package gives is looked up in: those the file
+-- is checked against, Std among them only if the file names it (`namesStd`),
+-- so that a hover never compiles Std for a file that does without it.
+fun checkedWith db file =
+  if namesStd db file then reachedBy db file
+  else answered [] (\() -> V.map (\d -> match d with | (_, _, c) -> c) (sessionDependencies db file))
+
+-- The text of the module `path` of the file's package, as the session read
+-- it (what the places of its analysis are in).
+fun moduleText db file (path : [String]) : Maybe String =
+  answered None (\() ->
+    match sessionPackage db file with
+    | Just pc -> if path == pc.own then Just (sessionSource db file) else M.map snd (V.find (\m -> fst m == path) pc.others)
+    | None -> None)
+
+-- The text of the module `path` of the package `package`: Std's as this
+-- compiler has it built in, another's as the session read it. (A path may
+-- name its package first.)
+fun packageText db file (package : String) (path : [String]) : Maybe String =
+  let tail = if V.getOr "" path 0 == package then V.drop path 1 else path in
+  if package == "Std" then M.map snd (V.find (\m -> fst m == S.join "." tail) D.stdModules)
+  else
+    answered None (\() ->
+      match sessionPackage db file with
+      | Just pc ->
+          M.andThen
+            (\(n : Needed) -> M.map snd (V.find (\m -> fst m == tail or fst m == path) n.modules))
+            (V.find (\(n : Needed) -> n.name == package) pc.needs)
+      | None -> None)
 
 -- The doc comment of the declaration of `name` at the top of a module's
 -- text.
@@ -252,20 +290,13 @@ fun declaredDoc (text : String) (name : String) : String =
   | Err _ -> ""
 
 -- The doc comment of whatever is declared on the line byte `at` is on.
-fun docAt (text : String) (at : Int) : String = docAbove text (lineStart text at)
+fun docAt (text : String) (at : Int) : String = docAbove text (lineStart text (min at (S.byteLength text)))
 
 -- Where the line byte `at` of `text` is on starts.
 fun lineStart (text : String) (at : Int) : Int =
   if at <= 0 then 0
   else if toInt (stringByteAt text (at - 1)) == 10 then at
   else lineStart text (at - 1)
-
--- Whether the name at byte `at` is what its line declares: nothing before it
--- on the line but blank space and what begins a constructor or a field
--- (`=`, `|`, `{`, `,`). A parameter or a `let`'s name is not.
-fun opensDeclaration (text : String) (at : Int) : Bool =
-  let from = lineStart text at in
-  V.all (\c -> c == ' ' or c == '\t' or c == '=' or c == '|' or c == '{' or c == ',') (S.chars (S.drop (S.take text at) from))
 
 -- What a type the language has built in is, as hover says it: the types the
 -- kernel has (`Strata.Core.builtins`) and `Type`. Every other type is
@@ -329,7 +360,11 @@ fun docAbove (text : String) (at : Int) : String =
   -- and the indented lines it goes on with)
   let going = V.takeWhile (\l -> (S.startsWith " " l or S.startsWith "\t" l) and not (S.startsWith "--" (S.trim l))) above0 in
   let past = V.drop above0 (V.len going) in
-  let above = if isSignature (V.getOr "" past 0) then V.drop past 1 else above0 in
+  -- (the signature of what this line declares, not of another declaration
+  -- just above it)
+  let declaring = V.getOr "" (S.split " " (V.getOr "" (S.split "\n" (S.drop text at)) 0)) 0 in
+  let sig = V.getOr "" past 0 in
+  let above = if isSignature sig and V.getOr "" (S.split " " sig) 0 == declaring then V.drop past 1 else above0 in
   let kept =
     V.foldl
       (\acc l ->
@@ -385,7 +420,6 @@ fun resolvedOf db file = answered [] (\() -> sessionResolved db file)
 def serverRequests =
   [
     ("textDocument/definition", definitionAsked),
-    ("textDocument/hover", hoverAsked),
     ("textDocument/codeLens", lensesOf),
     ("textDocument/inlayHint", hintsOf),
     ("idyll/ir", irAsked)
@@ -749,9 +783,10 @@ fun listed (field : String) (reply : Maybe Json) : [Json] =
 @test fun aDocIsFoundPastASignatureOfSeveralLines () =
   let text = "-- Twice n.\ndouble : Int\n  -> Int\ndouble n = n + n\n\ndata Shape\n  -- round\n  = Circle Int\n  | Square Int\n" in
   let a = assertEq (docAbove text 34) "Twice n." "past the signature's lines" in
-  let b = assertEq (docAt text 78, opensDeclaration text 78) ("round", True) "a constructor of its own line" in
+  let b = assertEq (docAt text 78) "round" "a constructor of its own line" in
   let c = assertEq (docAt text 93) "" "and one with none" in
-  assertEq (opensDeclaration text 41) False "double's parameter declares nothing"
+  let d = assertEq (docAbove "@native\nfoo : Int\n  -> Int\nbar x = x\n" 27) "" "a signature of another name is no doc of bar's" in
+  assertEq (docAt "x" 40) "" "past the end of the text: none"
 
 @test fun aParameterSaysTheTypeItGot () =
   let text = "f : Int -> Int\nf n = let m = n + 1 in m\n" in
@@ -972,6 +1007,18 @@ fun hoverShown (reply : Maybe Json) : String =
   let mine = "file://" ++ dir ++ "/src/Main.idl" in
   let other = told [opening mine "use Helper (double)\n\nx : Int\nx = double 2\n", hovering 1 mine 3 4] serveServer in
   assertEq (hoverShown (V.get other 1)) "```idyll\ndouble : Int -> Int\n```\n\nTwice `n`." "Helper's double: its type and, past all its signature, its doc"
+
+-- A data type the file declares, and a constructor on its line, show the
+-- type's doc; a signature's own name, the definition's; a word in a string
+-- names nothing, and shows none.
+@test fun aTypeTheFileDeclaresShowsItsDoc () =
+  let uri = "file:///hover-types.idl" in
+  let text = "-- A shape.\ndata Shape = Circle Int | Square Int\n\n-- The area.\narea : Shape -> Int\narea s = case s of\n  Circle r -> r\n  Square w -> w\n\nlabel : String\nlabel = \"Maybe\"\n" in
+  let said = told [opening uri text, hovering 1 uri 4 8, hovering 2 uri 6 3, hovering 3 uri 4 1, hovering 4 uri 10 10] serveServer in
+  let shown = \i -> hoverShown (V.get said i) in
+  let a = assertEq (S.contains "A shape." (shown 1), S.contains "A shape." (shown 2)) (True, True) "Shape, and its Circle" in
+  let b = assertEq (S.contains "The area." (shown 3)) True "area's signature's own name" in
+  assertEq (S.contains "may not be there" (shown 4)) False "\"Maybe\", a string"
 
 -- Std's directory is found however a path to it is spelled; but a path
 -- with no drive keeps its case, as a Linux one is told apart by it.

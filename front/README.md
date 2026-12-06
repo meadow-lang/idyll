@@ -1188,19 +1188,25 @@ So far the server:
   declaration's own);
 - says on hover what a term's type is, then the name's doc comment
   (TUTORIAL.md's "Doc comments"): the run of `--` lines just above its
-  declaration, past its attributes and all the lines of its signature
-  (`docAbove`). The doc is found wherever the declaration is. It may be in
-  the file, or in another module of the package, read from that module's
-  file. It may be in another package, Std among them, read from the module
-  that gives it (`definedFrom`, as going to a definition finds it). It may
-  be in the prelude (`sessionPrelude`). A type the kernel has built in
-  (`Int`, `String`, `Type` and the like) has `builtinDocs`. A constructor
-  on a line of its own has the comment above that line; one on its type's
-  line has the type's. A local name has none. Hover is the server's own
-  `textDocument/hover` (`hoverAsked`), because Lingua's `hover` is not told
-  where the file is. Why: hover showed a doc only for names the open file
-  declared, so Std's documented functions and types showed a bare type;
-  `Int` and the other built-in types showed nothing at all;
+  declaration, past its attributes and its signature, all its lines, if it
+  is the signature of that name (`docAbove`). `docFor` finds the doc
+  wherever the declaration is, in the texts the session holds, never on
+  disk, which may have moved on:
+  - in the file: the declaration (`Rename.declarationsNamed`) held by one
+    of the name's places, as a binder's place holds its whole declaration;
+  - in another module of the package: where `definedFrom` finds it, in that
+    module's text as the session read it (`moduleText`);
+  - in another package: the module that gives it, Std's as this compiler has
+    it built in (`D.stdModules`), another's as the session read it;
+  - in the prelude (`sessionPrelude`); a type the kernel has built in
+    (`Int`, `String`, `Type` and the like) has `builtinDocs`.
+
+  A local name has none, nor has what names nothing (a word in a string or
+  a comment). Std is looked in only if the file names it (`checkedWith`),
+  so a hover never compiles Std for a file that does without it. Why: hover
+  showed a doc only for names the open file declared, so Std's documented
+  functions and types showed a bare type, and `Int` and the other built-in
+  types showed nothing at all;
 - goes to a name's definition, in whichever file it is, and finds every
   place it is named in the file, from every name of the renamed program
   with its place (`Rename.programNamed`). The name clicked on is the
