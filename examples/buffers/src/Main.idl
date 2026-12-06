@@ -44,7 +44,7 @@ letters b i = if i < len then (let u = update b i (toUInt8 (i + 97)) in letters 
 reverseInto : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> () ! Mem
 reverseInto src dst =
   let u = pushFrame () in
-  let tmp : Buffer UInt8 len = alloca 0 len in
+  let tmp = alloca (0 : UInt8) len in
   let v = copy src tmp 0 in
   let w = reverseFrom tmp dst 0 in
   popFrame ()
@@ -61,7 +61,7 @@ reverseFrom src dst i = if i < len then (let u = update dst i (index src (len - 
 -- what the specification says of them.
 sumOfSquares : (n : [] UInt32) -> (UInt32, Bool) ! Mem
 sumOfSquares n =
-  let b : Buffer UInt32 n = malloc 0 n in
+  let b = malloc (0 : UInt32) n in
   let u = squares b 0 in
   let s = sum b in
   let ok = s == spec (toList b) in
@@ -71,8 +71,8 @@ sumOfSquares n =
 -- Five letters, reversed.
 reversed : () -> List UInt8 ! Mem
 reversed u =
-  let src : Buffer UInt8 5 = malloc 0 5 in
-  let dst : Buffer UInt8 5 = malloc 0 5 in
+  let src = malloc (0 : UInt8) 5 in
+  let dst = malloc (0 : UInt8) 5 in
   let v = letters src 0 in
   let w = reverseInto src dst in
   let out = toList dst in
@@ -82,15 +82,15 @@ reversed u =
 
 -- A buffer summed after it was freed.
 afterFree : () -> UInt32 ! Mem
-afterFree u = let b : Buffer UInt32 4 = malloc 1 4 in let v = free b in sum b
+afterFree u = let b = malloc (1 : UInt32) 4 in let v = free b in sum b
 
 -- One past the end.
 pastTheEnd : () -> UInt32 ! Mem
-pastTheEnd u = let b : Buffer UInt32 4 = malloc 1 4 in index b 4
+pastTheEnd u = let b = malloc (1 : UInt32) 4 in index b 4
 
 -- A buffer never freed.
 leaky : () -> () ! Mem
-leaky u = let b : Buffer UInt32 4 = malloc 1 4 in ()
+leaky u = let b = malloc (1 : UInt32) 4 in ()
 
 -- Where the buffers `body` left unfreed are.
 leakedBy : (body : (u : ()) -> () ! Mem) -> List Int

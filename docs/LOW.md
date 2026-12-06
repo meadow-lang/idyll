@@ -263,7 +263,7 @@ go : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt
 go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc
 
 -- Ok 6
-runMem (\(u : ()) -> let b : Buffer UInt32 3 = malloc 2 3 in let s = sum b in let v = free b in s)
+runMem (\(u : ()) -> let b = malloc (2 : UInt32) 3 in let s = sum b in let v = free b in s)
 ```
 
 What it has:
