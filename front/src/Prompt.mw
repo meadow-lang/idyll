@@ -301,12 +301,14 @@ fun declaredSoFar db file =
 def logo : String =
   "    ____    __      ____\n   /  _/___/ /_  __/ / /\n   / // __  / / / / / /\n _/ // /_/ / /_/ / / /\n/___/\\__,_/\\__, /_/_/\n          /____/"
 
--- Whether what is said is coloured, as Meadow's prompt decides it: never
--- under NO_COLOR, always under CLICOLOR_FORCE, and otherwise when standard
--- output is a terminal and CLICOLOR is not 0.
+-- Whether what is said is coloured, as Meadow's prompt decides it, and as
+-- no-color.org asks: never under NO_COLOR (any value), always under
+-- CLICOLOR_FORCE, and otherwise when standard output is a terminal and
+-- CLICOLOR is not 0.
 fun colourOn () : Bool ! { Process | e } =
+  let set = \name -> (match getEnv name with | Just v -> not (S.isEmpty v) | None -> False) in
   let flag = \name -> (match getEnv name with | Just v -> not (S.isEmpty v) and v != "0" | None -> False) in
-  if flag "NO_COLOR" then False
+  if set "NO_COLOR" then False
   else if flag "CLICOLOR_FORCE" then True
   else isTerminal 1 and (match getEnv "CLICOLOR" with | Just v -> v != "0" | None -> True)
 
@@ -336,24 +338,42 @@ fun bannerIn (on : Bool) : String =
 -- says only what its entries do.
 fun started db (arg : String) : String ! { Process | e } = if isTerminal 0 then bannerIn (colourOn ()) else ""
 
--- `:help`: every command, Lingua's own among them, then the keys, at the
--- length the banner is not.
-fun helpIn (on : Bool) : String =
-  let key = paint on "1;36" in
-  S.join "\n" [
-    helped baseCommands,
-    "",
-    "  ${key "Tab"} completes names, and a command after `:`.",
-    "  ${key "Ctrl+F"} finds a declaration: by name, or by a type like ${paint on "36" "[a] -> Int"}; Enter puts it on the line.",
-    "  ${key "Enter"} enters a finished entry; an unfinished one (an open bracket, a dangling operator,",
-    "  a signature) goes on to a new line. ${key "Alt+Enter"} and ${key "Ctrl+J"} start a new line whatever the text.",
-    "  ${key "Up"}/${key "Down"} (${key "Ctrl+P"}/${key "Ctrl+N"}) move between the lines of an entry, then through the history.",
-    "  ${key "Ctrl+A"}/${key "Ctrl+E"} the line's start and end; ${key "Ctrl+W"} deletes a word, ${key "Ctrl+K"} the rest of the line, ${key "Ctrl+U"} its start.",
-    "  ${key "Ctrl+C"} drops the entry; ${key "Ctrl+D"} on an empty line quits."
+-- `:help` and `:h`, as `:help` lists them: what they do is `helpCommands`'.
+def helpRows =
+  [
+    ("help", "", "what this prompt does, and its keys", \db rest -> Reply.Said ""),
+    ("h", "", "the same", \db rest -> Reply.Said "")
   ]
 
--- The prompt's own commands: `:help` last, since it lists the others.
-def promptCommands = V.pushBack baseCommands ("help", "", "what this prompt does, and its keys", \db rest -> Reply.Said (helpIn (colourOn ())))
+-- `:help`: every command, Lingua's own among them, then the keys.
+fun helpIn (on : Bool) : String = S.join "\n" (V.append [helped (V.append baseCommands helpRows), ""] (keysIn on))
+
+-- The keys, as `:help` says them, at the length the banner does not: no
+-- line wider than 80 columns.
+fun keysIn (on : Bool) : [String] =
+  let key = paint on "1;36" in
+  [
+    "  ${key "Tab"} completes names, and a command after `:`.",
+    "  ${key "Ctrl+F"} finds a declaration, by name or by a type like ${paint on "36" "[a] -> Int"};",
+    "  ${key "Enter"} puts the one chosen on the line.",
+    "  ${key "Enter"} enters a finished entry. An unfinished one (an open bracket, a",
+    "  dangling operator, a trailing `\\`, a signature) goes on to a new line, and",
+    "  ${key "Alt+Enter"} or ${key "Ctrl+J"} starts one whatever the text. ${paint on "1" "End an entry of"}",
+    "  ${paint on "1" "several lines with an empty line."} Where the terminal takes ${key "Alt+Enter"} for",
+    "  itself (Windows Terminal's full screen), ${key "Ctrl+J"} still works.",
+    "  ${key "Up"}/${key "Down"} (${key "Ctrl+P"}/${key "Ctrl+N"}) move between an entry's lines, then",
+    "  through the history. ${key "Ctrl+A"}/${key "Ctrl+E"} go to the line's start and end;",
+    "  ${key "Ctrl+W"} deletes a word, ${key "Ctrl+K"} the rest of the line, ${key "Ctrl+U"} its start.",
+    "  ${key "Ctrl+C"} drops the entry; ${key "Ctrl+D"}, on an empty one, quits."
+  ]
+
+-- `:help` and `:h` themselves.
+def helpCommands =
+  V.map (\c -> match c with | (n, a, about, _) -> (n, a, about, \db rest -> Reply.Said (helpIn (colourOn ()))))) helpRows
+
+-- The prompt's own commands: `:help` and `:h` last, since they list the
+-- others.
+def promptCommands = V.append baseCommands helpCommands
 
 def baseCommands =
   [
@@ -378,7 +398,6 @@ def baseCommands =
     ("n", "", "the tour's next step", nextStep),
     ("b", "", "the tour's step before", backStep),
     ("t", "EXPR", "what an expression is, without running it", typeOfEntry),
-    ("h", "", "this", \db rest -> Reply.Entry ":help"),
     ("q", "", "quit", \db rest -> Reply.Leave "")
   ]
 
@@ -877,5 +896,9 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
 
 @test fun helpListsEveryCommandAndTheKeys () =
   let h = helpIn False in
-  let a = assertEq (V.map (\k -> S.contains k h) [":type", ":prove", ":tour", ":quit", ":theme", "Ctrl+F", "Alt+Enter", "Ctrl+D"]) [True, True, True, True, True, True, True, True] "commands, Lingua's own, and keys" in
-  assertEq (V.any (\c -> match c with | (n, _, _, _) -> n == "help") promptCommands) True ":help is Idyll's own"
+  let a = assertEq (V.map (\k -> S.contains k h) [":type", ":prove", ":tour", ":quit", ":theme", ":h ", "Ctrl+F", "Alt+Enter", "Ctrl+D", "empty line"]) [True, True, True, True, True, True, True, True, True, True] "commands, Lingua's own, and keys" in
+  let b = assertEq (V.all (\l -> S.charLength l <= 80) (keysIn False)) True "no line of the keys wider than a terminal" in
+  let c = assertEq (V.len (V.filter (\l -> S.startsWith ":help " l) (S.split "\n" h))) 1 ":help listed once, Idyll's" in
+  -- `:h` says what `:help` does, not an entry of Idyll's
+  let (said, after) = commandsSaid "" [("h", ""), ("help", "")] in
+  assertEq (S.contains "Ctrl+F" (V.getOr "" said 0), V.getOr "" said 0 == V.getOr "" said 1) (True, True) ":h is :help"
