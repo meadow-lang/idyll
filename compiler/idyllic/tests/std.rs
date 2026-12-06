@@ -1028,7 +1028,7 @@ fn low_sums_a_buffer_as_its_specification_does() {
          go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc\n\n\
          @terminating\nfill : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem\n\
          fill b i = if i < len then (let u = update b i (i * i) in fill b (i + 1)) else ()\n\n\
-         squares : (n : UInt32) -> (UInt32, Bool) ! Mem\nsquares n =\n  let b : Buffer UInt32 n = malloc 0 n in\n  let u = fill b 0 in\n  \
+         squares : (n : [] UInt32) -> (UInt32, Bool) ! Mem\nsquares n =\n  let b : Buffer UInt32 n = malloc 0 n in\n  let u = fill b 0 in\n  \
          let s = sum b in\n  let ok = s == spec (toList b) in\n  let v = free b in\n  (s, ok)\n\n\
          wrapped : () -> UInt32 ! Mem\nwrapped u =\n  let b : Buffer UInt32 3 = malloc 2147483648 3 in\n  let s = sum b in\n  let v = free b in\n  s\n\n\
          case withDefault (0, False) (runMem (\\(u : ()) -> squares 10)) of\n  (s, ok) -> (s, ok, withDefault 0 (runMem wrapped))\n"
