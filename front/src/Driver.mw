@@ -965,6 +965,7 @@ def compilerSources : [String] =
     includeStr "Cek.mw",
     includeStr "Check.mw",
     includeStr "Compiled.mw",
+    includeStr "Course.mw",
     includeStr "CutAst.mw",
     includeStr "Decl.mw",
     includeStr "Driver.mw",
