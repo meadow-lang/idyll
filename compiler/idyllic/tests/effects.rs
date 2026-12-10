@@ -634,6 +634,10 @@ fn files_are_written_read_and_listed() {
 fn exit_and_a_failed_test_end_the_program() {
     let out = accepts("main () = let u = putStrLn \"bye\" in exit 3\n");
     assert_eq!((out.printed.as_str(), &out.evaluation), ("bye\n", &Some(Evaluation::Exited(3))));
+    // a program that says why on standard error and exits 1 itself is not
+    // stopped by its runtime, though Meadow says a stop the same way
+    let out = accepts("main () = let u = putErr \"usage: it\\n\" in exit 1\n");
+    assert_eq!((&out.evaluation, out.errors.as_str()), (&Some(Evaluation::Exited(1)), "usage: it\n"));
     let out = accepts("main () = fail \"two is not three\"\n");
     // with the message, as the runtime words it
     assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("two is not three")), "{:?}", out.evaluation);

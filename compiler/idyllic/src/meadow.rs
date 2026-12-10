@@ -15,6 +15,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use idyllic_cut::lower::EXIT_MARK;
+
 /// What a program's answer is written after.
 pub const ANSWER_MARK: char = '\u{1e}';
 
@@ -163,8 +165,10 @@ pub fn run(cut: &str, how: &Running) -> Ran {
                     }
                     None => text,
                 };
+                // (the exit's mark is the runner's, not the program's)
+                let shown: Vec<u8> = shown.iter().copied().filter(|&c| c != EXIT_MARK as u8).collect();
                 let mut o = std::io::stdout();
-                let _ = o.write_all(shown);
+                let _ = o.write_all(&shown);
                 let _ = o.flush();
             } else {
                 kept.extend_from_slice(chunk);
@@ -200,19 +204,29 @@ pub fn run(cut: &str, how: &Running) -> Ran {
         Some(at) => (out[..at].to_string(), Some(out[at + ANSWER_MARK.len_utf8()..].to_string())),
         None => (out, None),
     };
-    // standard error without Meadow's account of a build
+    // whether the program exited of its own accord, which it marks
+    let exited = printed.contains(EXIT_MARK);
+    let printed = printed.replace(EXIT_MARK, "");
+    // standard error without Meadow's account of a build, or blank lines at
+    // its end
     let mut lines: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
     let outcome = match status {
         None if how.timeout.is_some_and(|t| started.elapsed() >= t) => Outcome::TimedOut(how.timeout.expect("checked")),
         None => Outcome::Failed("meadow did not finish".into()),
         Some(s) if s.success() => Outcome::Answered(answer),
+        Some(s) if exited => Outcome::Exited(s.code().unwrap_or(-1)),
         Some(s) => {
             let code = s.code().unwrap_or(-1);
             // The runtime's own account of an error is its last line. Meadow
             // says one about the Cut as `error: ` and naming the file; a
             // program's own failure (an abort, a division by zero) it says
             // bare with status 1, as `meadow run` and Silo's executables do
-            // (since Meadow 6334409, 2026-12-07; `error: ` before that).
+            // (since Meadow 6334409, 2026-12-07; `error: ` before that). A
+            // program that exits itself, after saying why or not, marked its
+            // exit, and is not here.
             let last = lines.last().copied().unwrap_or("");
             match last.strip_prefix("error: ") {
                 Some(why) if why.contains("program.cut") => Outcome::Failed(refused(why)),
