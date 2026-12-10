@@ -27,36 +27,36 @@ use Std.Collections.Vector (Vector)
 
 -- --- cells -------------------------------------------------------------------
 
--- A cell no one else holds: one place in a mutable array.
+-- A cell no one else holds: what it holds, boxed. (Not a place in a
+-- mutable array, as it was: an array's read checks its index, and a cell's
+-- read cannot fail, since a cell always holds its one value.)
 @pub
-data StRef a = StRef (MArray a)
+data StRef a = StRef (a [])
 
 -- A new cell holding `x`.
 @pub
 newRef : {a : Type} -> (x : [] a) -> StRef a
-newRef x = StRef (M.new 1 x)
+newRef x = StRef [x]
 
 -- What the cell holds, and the cell back.
 @pub
 getRef : {a : Type} -> StRef a -> (a [], StRef a)
-getRef (StRef.StRef m) = case M.read m 0 of
-  (b, m2) -> (b, StRef.StRef m2)
+getRef (StRef.StRef b) = let [x] = b in ([x], StRef.StRef [x])
 
 -- The cell with `x` in it in place of what it held.
 @pub
 setRef : {a : Type} -> StRef a -> (x : [] a) -> StRef a
-setRef (StRef.StRef m) x = StRef.StRef (M.write m 0 x)
+setRef (StRef.StRef b) x = let [old] = b in StRef.StRef [x]
 
 -- `f` of what the cell holds, put in it.
 @pub
 modifyRef : {a : Type} -> StRef a -> (f : [] ((x : [] a) -> a)) -> StRef a
-modifyRef (StRef.StRef m) f = StRef.StRef (M.modify m 0 f)
+modifyRef (StRef.StRef b) f = let [x] = b in StRef.StRef [f x]
 
 -- What the cell holds, the cell done with.
 @pub
 value : {a : Type} -> StRef a -> a
-value (StRef.StRef m) = case M.read m 0 of
-  (b, m2) -> let [x] = b in let ignored = M.freeze m2 in x
+value (StRef.StRef b) = let [x] = b in x
 
 -- --- arrays ------------------------------------------------------------------
 
@@ -71,10 +71,21 @@ StArray a = MArray a
 newArray : {a : Type} -> Int -> (x : [] a) -> StArray a
 newArray n x = M.new n x
 
--- What is at `i`, and the array back.
+-- What is at `i`, and the array back: an index outside it aborts.
 @pub
-get : {a : Type} -> StArray a -> Int -> (a [], StArray a)
+get : {a : Type} -> StArray a -> (i : [] Int) -> (a [], StArray a) ! Abort
 get m i = M.read m i
+
+-- What is at `i`, or `d` if `i` is not an index of the array; and the
+-- array back.
+@pub
+getOr : {a : Type} -> (d : [] a) -> StArray a -> (i : [] Int) -> (a [], StArray a)
+getOr d m i = M.readOr d m i
+
+-- What is at `i`, if `i` is an index of the array; and the array back.
+@pub
+tryGet : {a : Type} -> StArray a -> (i : [] Int) -> (Maybe (a []), StArray a)
+tryGet m i = M.tryRead m i
 
 -- The array with `x` at `i`.
 @pub
@@ -123,8 +134,11 @@ toVec m = case M.length m of
 toVecFrom : {a : Type} -> StArray a -> (n : [] Int) -> (i : [] Int) -> (acc : [] Vector a) -> Vector a []
 toVecFrom m n i acc =
   if i >= n then (let ignored = M.freeze m in [acc])
-  else case M.read m i of
-    (b, m2) -> let [x] = b in toVecFrom m2 n (i + 1) (V.pushBack acc x)
+  else case M.tryRead m i of
+    (found, m2) -> case found of
+      Just b -> let [x] = b in toVecFrom m2 n (i + 1) (V.pushBack acc x)
+      -- (never: `i` is below the length)
+      Nothing -> let ignored = M.freeze m2 in [acc]
 
 -- --- loops -------------------------------------------------------------------
 

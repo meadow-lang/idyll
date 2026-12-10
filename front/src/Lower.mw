@@ -44,6 +44,7 @@ use Idyll.Typer (TRep, Shown)
 use Idyll.Typer as Ty
 use Idyll.Prune as Pr
 use Idyll.Check (Checked)
+use Idyll.Decl (proofsOf)
 use Idyll.CutAst (Rep, Sym, Binder)
 use Idyll.CutAst as A
 use Idyll.Num as N
@@ -1377,14 +1378,16 @@ fun nativeArity (n : String) : Int =
   else if n == "Array" or n == "MArray" or n == "Ref" then 0
   else if V.elem n ["arrayLen", "arrayPop", "arrayFromList", "arrayToList", "marrayLen", "marrayFreeze", "marrayThaw", "newRef", "getRef"] then 1
   else if V.elem n ["stringByteLength", "stringToChars", "charsToString", "charCode", "charFromCode", "stringHash", "charHash", "boolHash", "stringToBytes", "bytesToString", "bytesToHex", "bytesFromHex"] then 1
-  else if V.elem n ["arrayGet", "arrayPush", "arrayConcat", "marrayNew", "marrayGet", "setRef", "stringByteAt", "stringCompare"] then 2
+  else if V.elem n ["arrayAt", "arrayPush", "arrayConcat", "marrayNew", "marrayGet", "setRef", "stringByteAt", "stringCompare"] then 2
   else 3
 
 -- A native: an array's operation is the runtime's primitive of the same
--- name, and an array literal an array.
+-- name (`arrayAt`'s is `arrayGet`, its proof erased), and an array literal
+-- an array.
 fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
   let (n, nparams) = ni in
-  let all = nparams + nativeArity n in
+  let proofs = proofsOf n in
+  let all = nparams + nativeArity n + proofs in
   let literal =
     if n == "arrayFromList" and V.len args == all then M.andThen (\x -> listLiteral l x) (V.get args nparams) else None
   in
@@ -1400,7 +1403,7 @@ fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [
            let reps =
              if M.isSome number then M.map (\p -> match p with | (op, t) -> V.map numberRep (N.takesEach op t)) number
              else if n == "arrayLen" or n == "arrayPop" then Just [Rep.Ptr]
-             else if n == "arrayGet" then Just [Rep.Ptr, Rep.I64]
+             else if n == "arrayAt" then Just [Rep.Ptr, Rep.I64]
              else if n == "arrayGetOr" then Just [Rep.Any, Rep.Ptr, Rep.I64]
              else if n == "arraySet" then Just [Rep.Ptr, Rep.I64, Rep.Any]
              else if n == "arrayPush" then Just [Rep.Ptr, Rep.Any]
@@ -1429,11 +1432,17 @@ fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [
                 let w = err l (n ++ " is not lowered yet") in
                 sError l n
             | Just rs ->
-                let params = V.append (V.replicate nparams Param.PSkip) (V.map (\r -> Param.PValue r) rs) in
-                let op = match number with | Just (o, t) -> N.prim o t | None -> if V.elem n ["stringHash", "charHash", "boolHash"] then "hash" else n in
+                -- (its proofs, after what it takes, are erased as its type
+                -- arguments are)
+                let params = V.concat [V.replicate nparams Param.PSkip, V.map (\r -> Param.PValue r) rs, V.replicate proofs Param.PSkip] in
+                let op =
+                  match number with
+                  | Just (o, t) -> N.prim o t
+                  | None -> if V.elem n ["stringHash", "charHash", "boolHash"] then "hash" else if n == "arrayAt" then "arrayGet" else n
+                in
                 if V.len args < all then partial l env whole (Head2.HPrim op) (V.take params (V.len args)) (V.map (\x -> Arg.Of x) args) k
                 else
-                  let values = V.slice args nparams all in
+                  let values = V.slice args nparams (all - proofs) in
                   let later = V.drop args all in
                   -- What an array or a cell holds comes out as whatever was
                   -- stored, which only a binder can say how it is
@@ -1441,7 +1450,7 @@ fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [
                   -- be taken for a pointer (`docs/CUT.md`).
                   let isBinder = kindCutCons l.out k == CutConsKind.MuT in
                   let stored =
-                    if (n == "arrayGet" or n == "arrayGetOr" or n == "getRef") and V.isEmpty later and not isBinder then
+                    if (n == "arrayAt" or n == "arrayGetOr" or n == "getRef") and V.isEmpty later and not isBinder then
                       (let r = repOf l env whole in if r == Rep.Ptr then None else Just r)
                     else None
                   in

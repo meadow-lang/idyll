@@ -194,7 +194,7 @@ fn tuples_are_pairs() {
 
 #[test]
 fn arrays() {
-    let a = "use Std.Collections.Array (get, set, map, foldl, filter, reverse, range, sum, zip, checkIndex, at, indices, toList)\n\n";
+    let a = "use Std.Collections.Array (Index, get, set, update, map, foldl, foldr, filter, find, reverse, range, sum, zip, checkIndex, at, indices, toList)\n\n";
     assert_eq!(value(&format!("{a}get #[1; 2; 3] 1")), "Just 2");
     assert_eq!(value(&format!("{a}get #[1; 2; 3] 3")), "Nothing");
     // persistent: the old array is still there
@@ -203,12 +203,61 @@ fn arrays() {
     assert_eq!(value(&format!("{a}filter (\\(x : [] Int) -> x % 2 == 0) (range 0 7)")), "#[0; 2; 4; 6]");
     assert_eq!(value(&format!("{a}reverse #[1; 2; 3]")), "#[3; 2; 1]");
     assert_eq!(value(&format!("{a}zip #[1; 2] #[\"a\"; \"b\"; \"c\"]")), "#[(1, \"a\"); (2, \"b\")]");
+    // every element is read with a proof that its index is in range, so
+    // nothing here aborts, at either end or past it
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[;]\n\n(get #[1; 2; 3] (0 - 1), get #[1; 2; 3] 0, get xs 0)")), "(Nothing, Just 1, Nothing)");
+    assert_eq!(value(&format!("{a}(update #[1; 2] 1 (\\(x : Int) -> x * 10), update #[1; 2] 2 (\\(x : Int) -> x * 10))")), "(#[1; 20], #[1; 2])");
+    assert_eq!(value(&format!("{a}(foldl (\\(acc : Int) (x : Int) -> acc * 10 + x) 0 #[1; 2; 3], foldr (\\(x : Int) (acc : Int) -> acc * 10 + x) 0 #[1; 2; 3])")), "(123, 321)");
+    assert_eq!(value(&format!("{a}(find (\\(x : Int) -> x > 1) #[1; 2; 3], find (\\(x : Int) -> x > 5) #[1; 2; 3])")), "(Just 2, Nothing)");
     // an index checked once, then used without failing
     assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 2 of\n  Just i -> at xs i\n  Nothing -> 0")), "30");
-    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Std.Num.Fin.Fin (Std.Collections.Array.size xs)) -> at xs i) (indices xs)")), "10 :: 20 :: 30 :: Nil");
-    // an index outside an array stops the program, as dividing by zero does
-    let out = pipeline::run("arrayGet #[1; 2] 5", &OPTS);
-    assert_eq!(out.evaluation, Some(Evaluation::Stopped("arrayGet: index 5 out of bounds (len 2)".into())));
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 3 of\n  Just i -> at xs i\n  Nothing -> 0")), "0");
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Index (arrayLen xs)) -> at xs i) (indices xs)")), "10 :: 20 :: 30 :: Nil");
+    // an index of one array is not one of another
+    let other = format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nys : Array Int\nys = #[1;]\n\ncase checkIndex xs 2 of\n  Just i -> at ys i\n  Nothing -> 0");
+    assert!(rejected(&other).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(&other));
+}
+
+#[test]
+fn an_index_outside_an_array_aborts_and_proves_nothing() {
+    // the prelude's `arrayGet` checks, and aborts with the index and the
+    // length: an effect, which a handler can take
+    let out = pipeline::run("main : () -> () ! Eff\nmain () = printInt (arrayGet #[1; 2] 5)\n", &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(out.evaluation, Some(Evaluation::Exited(1)));
+    assert_eq!(out.errors, "arrayGet: index 5 out of bounds (len 2)\n");
+    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = putErr m in 0 - 1\n"), "-1");
+    assert_eq!(value("arrayGet #[1; 2] 1"), "2");
+    // so a pure term cannot be made of it, and nothing false can be proved
+    // by one that stops
+    let void = "data Void\n\nboom : Void\nboom = arrayGet (arrayFromList Nil) 0\n";
+    assert!(rejected(void).iter().any(|m| m.contains("effects not allowed")), "{:?}", rejected(void));
+    let typed = "data Void\n\nf : () -> Void\nf u = (arrayGet #[;] 0 : Void)\n\n1\n";
+    assert!(!rejected(typed).is_empty());
+    // the pure read wants a proof, which no index outside the array has
+    let forged = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 (InBounds.InBounds So.Oh So.Oh)\n";
+    assert!(rejected(forged).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(forged));
+    let oh = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 So.Oh\n";
+    assert!(rejected(oh).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(oh));
+    // nor can the native be declared without its proof
+    let native = "@native\narrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> a\n\n1\n";
+    assert!(rejected(native).iter().any(|m| m.contains("does not fit")), "{:?}", rejected(native));
+}
+
+#[test]
+fn the_pure_read_takes_a_proof_from_an_ordinary_comparison() {
+    // `arrayIndex` is the comparison a program makes anyway, `0 <= i` and
+    // `i < arrayLen xs`, and gives the proof in the branch where it holds
+    let get = "get : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe a\nget xs i = case arrayIndex xs i of\n  Just ok -> Just (arrayAt xs i ok)\n  Nothing -> Nothing\n\n";
+    assert_eq!(value(&format!("{get}(get #[10; 20; 30] 2, get #[10; 20; 30] 3, get #[10; 20; 30] (0 - 1))")), "(Just 30, Nothing, Nothing)");
+    // a sum in a loop, pure, with no `Abort`
+    let sum = "@terminating\nsumFrom : (xs : Array Int) -> (i : Int) -> (acc : Int) -> Int\nsumFrom xs i acc = case arrayIndex xs i of\n  Just ok -> sumFrom xs (i + 1) (acc + arrayAt xs i ok)\n  Nothing -> acc\n\n";
+    assert_eq!(value(&format!("{sum}sumFrom #[1; 2; 3; 4] 0 0")), "10");
+    // the proof is for that array and that index: another's is refused
+    let index = "f : (xs : Array Int) -> (i : Int) -> Int\nf xs i = case arrayIndex xs i of\n  Just ok -> arrayAt xs (i + 1) ok\n  Nothing -> 0\n\n1\n";
+    assert!(rejected(index).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(index));
+    let array = "f : (xs : Array Int) -> (ys : Array Int) -> (i : Int) -> Int\nf xs ys i = case arrayIndex xs i of\n  Just ok -> arrayAt ys i ok\n  Nothing -> 0\n\n1\n";
+    assert!(rejected(array).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(array));
 }
 
 #[test]
@@ -228,15 +277,28 @@ fn a_function_from_a_module_that_is_not_linear_fits_the_library() {
 
 #[test]
 fn mutable_arrays() {
-    let m = "use Std.Collections.MArray (MArray, new, write, read, freeze, thaw, swap, modify, generate)\n\n";
+    let m = "use Std.Collections.MArray (MArray, new, write, read, readOr, tryRead, freeze, thaw, swap, modify, generate)\n\n";
     assert_eq!(value(&format!("{m}freeze (write (write (new 3 0) 0 7) 2 9)")), "#[7; 0; 9]");
     assert_eq!(value(&format!("{m}freeze (swap (thaw (generate 4 0 (\\(i : [] Int) -> i * 10))) 0 3)")), "#[30; 10; 20; 0]");
     assert_eq!(value(&format!("{m}freeze (modify (new 2 5) 1 (\\(x : [] Int) -> x + x))")), "#[5; 10]");
+    // an index that is not one changes nothing
+    assert_eq!(value(&format!("{m}(freeze (modify (new 2 5) 2 (\\(x : [] Int) -> x + x)), freeze (swap (new 2 5) 0 9))")), "(#[5; 5], #[5; 5])");
     // a read gives back the array, which is linear and must be used, and
     // the element boxed, to use as often as wanted
     assert_eq!(value(&format!("{m}case read (new 2 21) 1 of\n  (b, m2) -> let [x] = b in (x + x, freeze m2)")), "(42, #[21; 21])");
+    assert_eq!(value(&format!("{m}case readOr 7 (new 2 21) 2 of\n  (b, m2) -> let [x] = b in (x, freeze m2)")), "(7, #[21; 21])");
+    assert_eq!(value(&format!("{m}case tryRead (new 2 21) (0 - 1) of\n  (found, m2) -> (Std.Maybe.isJust found, freeze m2)")), "(False, #[21; 21])");
     // and, in a linear module, dropping the array is an error
     assert!(!rejected(&format!("@linear\n\n{m}case read (new 2 21) 1 of\n  (b, m2) -> let [x] = b in x + x")).is_empty());
+    // `read` checks the index, and aborts outside the array; the runtime's
+    // read, which does not, is the module's own, and a pure read of an
+    // empty `MArray Void` cannot be written
+    let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in printInt x\n"), &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "MArray.read: index 5 out of bounds\n"));
+    assert!(!rejected("use Std.Collections.MArray (marrayGet)\n\n1\n").is_empty());
+    let void = format!("{m}data Void\n\nboom : Void\nboom = case read (thaw (arrayFromList Nil)) 0 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in x\n");
+    assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
 }
 
 #[test]
@@ -748,7 +810,7 @@ fn st_cells_and_arrays_are_changed_in_place_as_meadows_are() {
     let src = format!(
         "{ST}sumTo : (n : Int) -> Int\nsumTo n = St.value (St.forRange 1 (n + 1) (\\(i : [] Int) (r : StRef Int) -> St.modifyRef r (\\(t : [] Int) -> t + i)) (St.newRef 0))\n\n\
          reversed : (v : Vector Int) -> Vector Int\nreversed v = case St.length (St.fromVec v) of\n  (bn, a) -> let [n] = bn in let [v] = St.toVec (St.forRange 0 (n / 2) (\\(i : [] Int) (m : StArray Int) -> St.swap m i (n - 1 - i)) a) in v\n\n\
-         fibStep : (i : [] Int) -> (m : StArray Int) -> StArray Int\nfibStep i m = case St.get m (i - 1) of\n  (b1, m2) -> case St.get m2 (i - 2) of\n    (b2, m3) -> let [x] = b1 in let [y] = b2 in St.set m3 i (x + y)\n\n\
+         fibStep : (i : [] Int) -> (m : StArray Int) -> StArray Int\nfibStep i m = case St.getOr 0 m (i - 1) of\n  (b1, m2) -> case St.getOr 0 m2 (i - 2) of\n    (b2, m3) -> let [x] = b1 in let [y] = b2 in St.set m3 i (x + y)\n\n\
          fibs : (n : Int) -> Vector Int\nfibs n =\n  let start = St.newArray n 0 in\n  let seeded = if n > 1 then St.set start 1 1 else start in\n  let [v] = St.toVec (St.forRange 2 n fibStep seeded) in v\n\n\
          below : (k : [] Int) -> (r : StRef Int) -> (Bool [], StRef Int)\nbelow k r = case St.getRef r of\n  (b, r2) -> let [x] = b in ([x < k], r2)\n\n\
          counted : () -> Int ! Div\ncounted u = St.value (St.while (below 5) (\\(r : StRef Int) -> St.modifyRef r (\\(x : [] Int) -> x + 1)) (St.newRef 0))\n\n\

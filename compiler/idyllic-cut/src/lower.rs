@@ -1205,7 +1205,8 @@ impl Lower<'_> {
     }
 
     /// A native: an array's operation is the runtime's primitive of the
-    /// same name, and a literal, `#[a; b]`, an array.
+    /// same name (`arrayAt`'s is `arrayGet`, its proof erased), and a
+    /// literal, `#[a; b]`, an array.
     fn native(&mut self, env: &Env, whole: &Rc<Core>, info: NativeInfo, args: &[Rc<Core>], k: Consumer) -> Statement {
         let n = info.native;
         let all = info.params + n.arity();
@@ -1227,11 +1228,17 @@ impl Lower<'_> {
             self.errors.push(format!("{} is not lowered yet", n.name()));
             return Statement::Error(n.name().to_string());
         }
-        let params: Vec<Param> = (0..info.params).map(|_| Param::Skip).chain(reps.iter().cloned().map(Param::Value)).collect();
+        // (its proofs, after what it takes, are erased as its type
+        // arguments are)
+        let params: Vec<Param> = (0..info.params)
+            .map(|_| Param::Skip)
+            .chain(reps.iter().cloned().map(Param::Value))
+            .chain((0..n.proofs()).map(|_| Param::Skip))
+            .collect();
         let op = match n {
             Native::Num(op, ty) => op.prim(ty),
             Native::StringHash | Native::CharHash | Native::BoolHash => "hash".to_string(),
-            _ => n.name().to_string(),
+            _ => n.prim_name().to_string(),
         };
         self.native_prim(env, whole, info, args, k, params, op)
     }
@@ -1240,7 +1247,7 @@ impl Lower<'_> {
     fn native_reps(&self, n: Native) -> &'static [Rep] {
         match n {
             Native::ArrayLen | Native::ArrayPop => &[Rep::Ptr],
-            Native::ArrayGet => &[Rep::Ptr, Rep::I64],
+            Native::ArrayAt => &[Rep::Ptr, Rep::I64],
             Native::ArrayGetOr => &[Rep::Any, Rep::Ptr, Rep::I64],
             Native::ArraySet => &[Rep::Ptr, Rep::I64, Rep::Any],
             Native::ArrayPush => &[Rep::Ptr, Rep::Any],
@@ -1271,17 +1278,17 @@ impl Lower<'_> {
     #[allow(clippy::too_many_arguments)]
     fn native_prim(&mut self, env: &Env, whole: &Rc<Core>, info: NativeInfo, args: &[Rc<Core>], k: Consumer, params: Vec<Param>, op: String) -> Statement {
         let n = info.native;
-        let all = info.params + n.arity();
+        let all = info.params + n.arity() + n.proofs();
         if args.len() < all {
             return self.partial(env, whole, Head2::Prim(op), &params[..args.len()], args, k);
         }
-        let values = args[info.params..all].to_vec();
+        let values = args[info.params..info.params + n.arity()].to_vec();
         let later = args[all..].to_vec();
         let env2 = env.clone();
         // What an array or a cell holds comes out as whatever was stored,
         // which only a binder can say how it is represented: given straight
         // to a continuation, it would be taken for a pointer (`docs/CUT.md`).
-        let stored = matches!(n, Native::ArrayGet | Native::ArrayGetOr | Native::GetRef) && later.is_empty() && !matches!(k, Consumer::MuTilde(..));
+        let stored = matches!(n, Native::ArrayAt | Native::ArrayGetOr | Native::GetRef) && later.is_empty() && !matches!(k, Consumer::MuTilde(..));
         let stored = if stored { Some(self.rep_of(env, whole)).filter(|r| *r != Rep::Ptr) } else { None };
         self.atoms(env, &values, &mut |this, ps| {
             if let Some(rep) = &stored {
