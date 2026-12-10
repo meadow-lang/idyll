@@ -27,7 +27,7 @@ does, how it is checked, and why it is built the way it is.
 | Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers (212) |
 | The formatter | `Syntax.mw` (a `format!`), `Format.mw` | done: `Idyll fmt`; every program comes out as the same program, and formatting it again changes nothing |
 | The language server | `Session.mw` (a `database!`), `Server.mw` (an `lsp!`) | begun: `Idyll lsp` publishes what is wrong with each open file where it is, says a term's type on hover, goes to definitions across files, colours a file and sets it out; one check an edit answers its requests, and Std is kept between runs |
-| The REPL | `Prompt.mw` (a `repl!`), over the same session | begun: `Idyll repl` keeps the declarations entered, runs expressions on Glade (the CEK machine where Meadow cannot be run), and says each answer and type as the Rust REPL does; it finds by type, searches for proofs, and fills goals in tactic mode |
+| The REPL | `Prompt.mw` (a `repl!`), over the same session; `Course.mw` | begun: `Idyll repl` keeps the declarations entered, runs expressions on Glade (the CEK machine where Meadow cannot be run), and says each answer and type as the Rust REPL does; it finds by type, searches for proofs, fills goals in tactic mode, and teaches dependent types (`:learn`) |
 | Tools for agents | `Agent.mw` (an `mcp!`), `Harness.mw`, over the same session | done: `Idyll agent` serves checking, goals, types, search, proof search and tactics over the Model Context Protocol |
 
 "Every program" means 1082 programs: the test corpora in
@@ -43,7 +43,7 @@ Idyll's command line, installed as `idyll`, on a package (a directory with
 an `Idyll.toml` and a `src/`):
 
 ```sh
-idyll                 # no command: the REPL, with `:tour`
+idyll                 # no command: the REPL, with `:tour` and `:learn`
 idyll new Hello       # a package in a new directory (`idyll init` here)
 cd Hello
 idyll run             # build it, and run it on Glade
@@ -89,6 +89,7 @@ than by checking the sources again.)
 Every example is replayed in both REPLs: front/'s by `idyll replay`, which
 the comparison test `front_takes_the_tour` runs (natively, since
 `meadow test` runs on Glade, where the replay takes many minutes).
+`idyll replay` then takes the course (`:learn`, front/'s own, below).
 
 **Entries.** An entry of one line is entered as it parses, unless it is a
 signature, has a bracket open, or ends in `where`, `=`, `->` or the like;
@@ -1437,6 +1438,48 @@ context, as for any goal. So the tactics need no theory of their own: a
 step the checker does not take is not taken. One check before a step and
 one after give all a step needs (`Session.checkup`: what is wrong, the
 goals in order and how each is said, and the facts of the goal worked on).
+
+`:learn` is a course on dependent types (`Course.mw`), twenty lessons in
+four parts: types as values, indexed families, proofs, and further (empty
+types, dependent pairs, decidable equality, erased proofs, a well-typed
+little language). The tour shows what is there. The course has the learner
+work things out, so each lesson explains one thing and asks one thing:
+- **define**: write a declaration. It is checked by the checker itself.
+  The declaration must be there, with no goals left. A hidden
+  `courseCheck1' : T` with `courseCheck1' = name` must check against the
+  session, so the type is compared as the checker compares types, its
+  grades inferred. Then each test, an expression, must say what the lesson
+  wants, as the prompt says it (`ran`);
+- **fix**: the same, from a definition the checker refuses;
+- **predict**: say what the checker will do, with `:answer`. A word is
+  compared case and spaces aside. A type is compared by the checker: the
+  answer and the type wanted are each accepted where the other is wanted,
+  so universes must agree as well as what computes.
+
+The session's `learning` input says where the course is: the lesson open,
+the hints given (`:hint`, one at a time, each telling more), what `:try`
+has offered (the example, then the exercise's start, and the solution once
+`:solution` has shown it), and the lessons done. Those are kept in
+`~/.idyll/learn` (`$IDYLL_HOME`, `Driver.idyllHome`), one id a line, read
+once a session; a file that cannot be read or written is passed over. A
+lesson declares what it uses (`Course.givens`: `Nat`, `Vec`, `plus`, `Eq`
+and the rest, each with what it needs) after the session's declarations,
+unless the session has them already: a name it has must check at the
+lesson's types, or the lesson says so and suggests `:reset`. So any lesson
+can be taken first. While a lesson is open, an entry that gives a
+signature to a name declared already replaces that declaration, so a wrong
+attempt can be put right; the old one comes back if the new one is
+refused. An entry that declares the exercise's name is checked as `:check`
+checks it, and so is a proof kept by `:qed`; the verdict follows what the
+entry says. `:next` and `:back` move through the course while a lesson is
+open, and through the tour otherwise; opening either leaves the other.
+`Idyll replay` takes every lesson after the tour (`replayedCourse`): each
+model solution passes its check, and each lesson's plausible wrong answer
+does not.
+
+A signature waits for its equations whatever case its name is in, so a
+type function's (`Pick : Bool -> Type`) is not entered alone; a `=` that is
+part of an operator (`d == 0`) does not stop a line being one.
 
 The prompt runs an expression on Glade, as a program runs: the program,
 the declarations so far and the entry, is lowered to Cut (`Session.cutIn`,

@@ -104,6 +104,7 @@ double : (_ : [1] Int [2]) -> Int
 | `:ir [stages] <code>` | the code at each stage of the compiler (see below) |
 | `:time` / `:time <expr>` | time every entry from now on, or just this one |
 | `:tour`              | a guided tour of the language (see below)        |
+| `:learn`             | a course on dependent types (see below)          |
 | `:help`              | list the commands                                |
 | `:quit` / `:q`       | exit (commands run as soon as you press Enter)   |
 | `:reset`             | forget the declarations made so far              |
@@ -207,6 +208,44 @@ prompt in between is the ordinary one, so try anything you like.
 The examples define names, and a name can't be defined twice in one
 session, so `:reset` before taking the tour again. The tour grows as the
 language does: each feature gets a step when it lands.
+
+### The course
+
+`:learn` is a course on dependent types, from types as values to a
+well-typed little language, in twenty lessons. The tour shows you what is
+there; the course has you work it out. Each lesson explains one thing and
+then asks one thing of you: a definition to write, a definition the
+checker refuses to put right, or a question about what the checker will
+say. It is in the `idyll` built from `front/`, which the install script
+and `meadowup` install; the Rust REPL in `idyll-driver/` hasn't got it.
+
+| Command                  | Effect                                              |
+| ------------------------ | --------------------------------------------------- |
+| `:learn`                 | the lessons, those done ticked (or the lesson open) |
+| `:learn 9`, `:learn proofs` | open a lesson, or the first of a part            |
+| `:try`                   | the example, then a start on the exercise, on the prompt |
+| `:hint`                  | the next hint: two or three, each telling more      |
+| `:check`                 | check the exercise against what you have declared   |
+| `:answer <text>`         | answer a question: a word, or a type                |
+| `:solution`              | an answer and why it works (the lesson isn't done)  |
+| `:next` / `:back`        | the next or previous lesson                         |
+| `:learn off`             | leave the course; your definitions stay             |
+
+The checker does the marking. A definition has to be there, with no goals
+left; it has to have the type asked for, as the checker compares types;
+and some tests are run on it. An answer that is a type is compared the
+same way, so a type that computes to the one wanted is as good as it, and
+a different universe is not. Entering a definition of the exercise's name checks
+it at once, and a wrong one can be entered again: while a lesson is open,
+a definition of a name you have already declared replaces the old one.
+
+Each lesson declares what it uses (`Nat`, `Vec`, `plus`, `Eq`, ...) if you
+haven't, so you can start anywhere; `:declarations` shows them. If you
+have declared one of those names as something else, the lesson says so,
+and `:reset` clears the way. The lessons you have done are kept in
+`~/.idyll/learn` (under `$IDYLL_HOME` if that is set), so `:learn` ticks
+them next time and `:next` starts at the first one not done. Starting the
+tour leaves the course, and starting the course leaves the tour.
 
 ### Editing and history
 
