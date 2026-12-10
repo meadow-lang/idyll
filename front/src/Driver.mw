@@ -371,13 +371,15 @@ fun profileOf (root : String) (dir : String) (manifest : String) (profile : Stri
 -- (or `$IDYLL_HOME/std/<hash>`), the hash of the Std this program holds, so
 -- that every package of every build shares it, and a dependency's path is
 -- one that holds from any unit's directory.
-fun stdDir () : String ! { Process | e } =
-  let home =
-    match getEnv "IDYLL_HOME" with
-    | Just h -> h
-    | None -> Path.join (M.unwrapOr (M.unwrapOr "." (getEnv "HOME")) (getEnv "USERPROFILE")) ".idyll"
-  in
-  Path.join (Path.join home "std") (show stdHash)
+fun stdDir () : String ! { Process | e } = Path.join (Path.join (idyllHome ()) "std") (show stdHash)
+
+-- Idyll's home directory: `$IDYLL_HOME`, else `~/.idyll`. Std is written out
+-- there, git dependencies are fetched there, and the prompt keeps the
+-- lessons of `:learn` done there.
+@pub fun idyllHome () : String ! { Process | e } =
+  match getEnv "IDYLL_HOME" with
+  | Just h -> h
+  | None -> Path.join (M.unwrapOr (M.unwrapOr "." (getEnv "HOME")) (getEnv "USERPROFILE")) ".idyll"
 
 -- Whether `dir` is where this compiler writes Std out (`stdDir`): a file
 -- under it is Std's own, as this compiler holds it and has compiled it,
