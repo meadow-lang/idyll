@@ -147,6 +147,7 @@ pub fn run(cut: &str, how: &Running) -> Ran {
         let mut kept = Vec::new();
         let mut buf = [0u8; 4096];
         let mut answering = false;
+        let mut held = false;
         let mark = ANSWER_MARK.to_string();
         loop {
             let n = match stdout.read(&mut buf) {
@@ -165,8 +166,17 @@ pub fn run(cut: &str, how: &Running) -> Ran {
                     }
                     None => text,
                 };
-                // (the exit's mark is the runner's, not the program's)
-                let shown: Vec<u8> = shown.iter().copied().filter(|&c| c != EXIT_MARK as u8).collect();
+                // The exit's mark is the runner's, not the program's, and is
+                // the last thing written: a U+001F that ends what has come so
+                // far is held back until more comes after it.
+                let mut shown = shown.to_vec();
+                if std::mem::take(&mut held) {
+                    shown.insert(0, EXIT_MARK as u8);
+                }
+                if !answering && shown.last() == Some(&(EXIT_MARK as u8)) {
+                    shown.pop();
+                    held = true;
+                }
                 let mut o = std::io::stdout();
                 let _ = o.write_all(&shown);
                 let _ = o.flush();
@@ -204,15 +214,15 @@ pub fn run(cut: &str, how: &Running) -> Ran {
         Some(at) => (out[..at].to_string(), Some(out[at + ANSWER_MARK.len_utf8()..].to_string())),
         None => (out, None),
     };
-    // whether the program exited of its own accord, which it marks
-    let exited = printed.contains(EXIT_MARK);
-    let printed = printed.replace(EXIT_MARK, "");
-    // standard error without Meadow's account of a build, or blank lines at
-    // its end
+    // whether the program exited of its own accord, which it marks as the
+    // last thing it writes (a U+001F of the program's own, before, is kept)
+    let exited = printed.ends_with(EXIT_MARK);
+    let printed = match printed.strip_suffix(EXIT_MARK) {
+        Some(before) => before.to_string(),
+        None => printed,
+    };
+    // standard error without Meadow's account of a build
     let mut lines: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
-    while lines.last().is_some_and(|l| l.trim().is_empty()) {
-        lines.pop();
-    }
     let outcome = match status {
         None if how.timeout.is_some_and(|t| started.elapsed() >= t) => Outcome::TimedOut(how.timeout.expect("checked")),
         None => Outcome::Failed("meadow did not finish".into()),
@@ -227,17 +237,20 @@ pub fn run(cut: &str, how: &Running) -> Ran {
             // (since Meadow 6334409, 2026-12-07; `error: ` before that). A
             // program that exits itself, after saying why or not, marked its
             // exit, and is not here.
-            let last = lines.last().copied().unwrap_or("");
+            // (the last line that says anything: blank ones after it are
+            // the runtime's too, and go with it)
+            let at = lines.iter().rposition(|l| !l.trim().is_empty());
+            let last = at.map_or("", |i| lines[i]);
             match last.strip_prefix("error: ") {
                 Some(why) if why.contains("program.cut") => Outcome::Failed(refused(why)),
                 Some(why) if code == 1 => {
                     let why = why.to_string();
-                    lines.pop();
+                    lines.truncate(at.unwrap_or(0));
                     Outcome::Stopped(why)
                 }
-                None if code == 1 && !last.trim().is_empty() => {
+                None if code == 1 && at.is_some() => {
                     let why = last.to_string();
-                    lines.pop();
+                    lines.truncate(at.unwrap_or(0));
                     Outcome::Stopped(why)
                 }
                 _ => Outcome::Exited(code),
