@@ -221,7 +221,8 @@ and `meadowup` install; the Rust REPL in `idyll-driver/` hasn't got it.
 
 | Command                  | Effect                                              |
 | ------------------------ | --------------------------------------------------- |
-| `:learn`                 | the lessons, those done ticked (or the lesson open) |
+| `:learn`                 | the lessons, those done ticked (or the lesson open, or the one left) |
+| `:learn contents`        | the lessons, whatever is open                       |
 | `:learn 9`, `:learn proofs` | open a lesson, or the first of a part            |
 | `:try`                   | the example, then a start on the exercise, on the prompt |
 | `:hint`                  | the next hint: two or three, each telling more      |
@@ -231,21 +232,26 @@ and `meadowup` install; the Rust REPL in `idyll-driver/` hasn't got it.
 | `:next` / `:back`        | the next or previous lesson                         |
 | `:learn off`             | leave the course; your definitions stay             |
 
-The checker does the marking. A definition has to be there, with no goals
+The checker does the marking. A definition has to be yours, with no goals
 left; it has to have the type asked for, as the checker compares types;
-and some tests are run on it. An answer that is a type is compared the
-same way, so a type that computes to the one wanted is as good as it, and
-a different universe is not. Entering a definition of the exercise's name checks
-it at once, and a wrong one can be entered again: while a lesson is open,
-a definition of a name you have already declared replaces the old one.
+and some tests are run on it. It is checked with the lesson's own
+definitions and whatever of yours it uses, so the rest of your session
+doesn't get in the way. A proof that leans on `@terminating`, or on a
+native that can fail such as `arrayGet`, proves nothing, and isn't
+accepted. An answer that is a type is compared the same way, so a type
+that computes to the one wanted is as good as it, and a different universe
+is not. Entering a definition of the exercise's name checks it at once,
+and a wrong one can be entered again: while a lesson is open, a definition
+of a name you have already declared replaces the old one.
 
 Each lesson declares what it uses (`Nat`, `Vec`, `plus`, `Eq`, ...) if you
-haven't, so you can start anywhere; `:declarations` shows them. If you
-have declared one of those names as something else, the lesson says so,
-and `:reset` clears the way. The lessons you have done are kept in
-`~/.idyll/learn` (under `$IDYLL_HOME` if that is set), so `:learn` ticks
-them next time and `:next` starts at the first one not done. Starting the
-tour leaves the course, and starting the course leaves the tour.
+haven't, so you can start anywhere; `:declarations` shows them, and you
+can't replace them. If you have declared one of those names as something
+else, the lesson says so, and `:reset` clears the way. The lessons you have
+done are kept in `~/.idyll/learn` (under `$IDYLL_HOME` if that is set), so
+`:learn` ticks them next time, and after it `:next` starts at the first one
+not done. Starting the tour leaves the course, and starting the course
+leaves the tour; `:learn` takes up the lesson you left.
 
 ### Editing and history
 

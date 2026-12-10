@@ -1444,42 +1444,71 @@ four parts: types as values, indexed families, proofs, and further (empty
 types, dependent pairs, decidable equality, erased proofs, a well-typed
 little language). The tour shows what is there. The course has the learner
 work things out, so each lesson explains one thing and asks one thing:
-- **define**: write a declaration. It is checked by the checker itself.
-  The declaration must be there, with no goals left. A hidden
-  `courseCheck1' : T` with `courseCheck1' = name` must check against the
-  session, so the type is compared as the checker compares types, its
-  grades inferred. Then each test, an expression, must say what the lesson
-  wants, as the prompt says it (`ran`);
+- **define**: write a declaration. It is checked by the checker itself,
+  in a program of the exercise's own (`exerciseProgram`): what the lesson
+  uses, as the course declares it, then the learner's declarations that
+  the exercise reaches (`Course.reachedFrom`, by the names in them). A
+  `plus` of the learner's own cannot make a proof about the lesson's
+  `plus` hold, and a goal or an error elsewhere in the session is no
+  matter. The declaration must be the learner's, with no goals left. A
+  hidden `check' : T` with `check' = name` must check, so the type is
+  compared as the checker compares types, its grades inferred (`check'`
+  gets more primes if the learner has one). Then each test, an
+  expression, must say what the lesson wants, as the prompt says it
+  (`ran`);
 - **fix**: the same, from a definition the checker refuses;
 - **predict**: say what the checker will do, with `:answer`. A word is
-  compared case and spaces aside. A type is compared by the checker: the
-  answer and the type wanted are each accepted where the other is wanted,
-  so universes must agree as well as what computes.
+  compared case and spaces aside. A type is compared by the checker, after
+  what the lesson uses alone: the answer and the type wanted are each
+  accepted where the other is wanted, so universes must agree as well as
+  what computes. An answer with brackets that do not pair, a `=`, `?`,
+  `_`, `;`, a comment or a line break is no type.
 
-The session's `learning` input says where the course is: the lesson open,
-the hints given (`:hint`, one at a time, each telling more), what `:try`
-has offered (the example, then the exercise's start, and the solution once
-`:solution` has shown it), and the lessons done. Those are kept in
-`~/.idyll/learn` (`$IDYLL_HOME`, `Driver.idyllHome`), one id a line, read
-once a session; a file that cannot be read or written is passed over. A
-lesson declares what it uses (`Course.givens`: `Nat`, `Vec`, `plus`, `Eq`
+Some answers would check without proving anything, and are turned down
+before the checker sees them: one that reaches an `@terminating`, which
+takes the learner's word that it ends; and, where only the type is checked
+(a proof), one that reaches a native that may fail when the program runs
+(`Course.partialNatives`: `arrayGet` past the end is a value of any type,
+`Void` among them).
+
+The session's `learning` input says where the course is: the lesson open
+and the one open last; the hints given (`:hint`, one at a time, each telling
+more); what `:try` has offered (the example, then the exercise's start, and
+the solution once `:solution` has shown it); what the course has declared;
+and the lessons done. Those are kept in `~/.idyll/learn` (`$IDYLL_HOME`,
+`Driver.idyllHome`, which takes a variable set to nothing as not set), one
+id a line, read once a session from its first 16 KB. A file that cannot be
+read is never written over, and one that cannot be written is passed over.
+
+A lesson declares what it uses (`Course.givens`: `Nat`, `Vec`, `plus`, `Eq`
 and the rest, each with what it needs) after the session's declarations,
-unless the session has them already: a name it has must check at the
-lesson's types, or the lesson says so and suggests `:reset`. So any lesson
-can be taken first. While a lesson is open, an entry that gives a
-signature to a name declared already replaces that declaration, so a wrong
-attempt can be put right; the old one comes back if the new one is
-refused. An entry that declares the exercise's name is checked as `:check`
-checks it, and so is a proof kept by `:qed`; the verdict follows what the
-entry says. `:next` and `:back` move through the course while a lesson is
-open, and through the tour otherwise; opening either leaves the other.
-`Idyll replay` takes every lesson after the tour (`replayedCourse`): each
-model solution passes its check, and each lesson's plausible wrong answer
-does not.
+unless the session has them already. What the session has by one of those
+names must be the course's own text, set out as it may be, or the lesson
+says so, declares nothing, and suggests `:reset`. So any lesson can be taken
+first. No given is named as an exercise is, so what one lesson declares is
+never another's answer. `:reset` with a lesson open declares them again.
 
-A signature waits for its equations whatever case its name is in, so a
-type function's (`Pick : Bool -> Type`) is not entered alone; a `=` that is
-part of an operator (`d == 0`) does not stop a line being one.
+While a lesson is open, an entry that declares a name declared already (a
+signature, an equation or a data type: `Course.declaredBy`) replaces that
+declaration, with the attributes and comments above it, so a wrong attempt
+can be put right. The old one comes back if the new one is refused. What
+the course declared is never replaced. An entry that declares the
+exercise's name is checked as `:check` checks it, and so is a proof kept by
+`:qed` that changed it; an expression that only uses the name is not.
+
+`:next` and `:back` move through the course while a lesson is open, and
+through the tour otherwise; after `:learn` has listed the lessons, `:next`
+opens the first not done. Opening either the tour or the course leaves the
+other, and `:learn` takes up the lesson open last. `Idyll replay` takes
+every lesson after the tour (`replayedCourse`): each example and what `:try`
+offers is tried and must go through, each model solution passes its check,
+and each lesson's plausible wrong answer does not. The unit tests turn down
+a cheat of each kind above.
+
+A type function's signature (`Pick : Bool -> Type`, a capitalised name
+whose type ends in a universe) waits for its equations, as a function's
+does, while `True : Bool` is still an expression; a `=` that is part of an
+operator (`d == 0`) does not stop a line being a signature.
 
 The prompt runs an expression on Glade, as a program runs: the program,
 the declarations so far and the entry, is lowered to Cut (`Session.cutIn`,

@@ -128,8 +128,12 @@ database! {
 -- Where a prompt is in the course (`Course`, `Prompt`'s `:learn`): the
 -- lesson open (-1 for none); how many of its hints have been given; how
 -- many times `:try` has offered something; whether its solution has been
--- shown; the lessons done, by id; and the file they are kept in between
--- sessions ("" for none), read once a session (`read`).
+-- shown; the lessons done, by id; the file they are kept in between
+-- sessions ("" for none), read once a session (`read`); what the course
+-- has declared, by name, which a learner's entry never replaces; the
+-- lesson open last (-1 for none), which `:learn` takes up again; and
+-- whether the course's contents were the last thing `:learn` showed, so
+-- that `:next` opens a lesson rather than the tour.
 @derive(PartialEq)
 @pub record Learning = {
   at : Int,
@@ -138,7 +142,10 @@ database! {
   shown : Bool,
   done : [String],
   file : String,
-  read : Bool
+  read : Bool,
+  given : [String],
+  last : Int,
+  listed : Bool
 }
 
 -- What renaming found wrong, at the name it was resolving: its headline,

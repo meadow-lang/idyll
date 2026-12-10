@@ -375,11 +375,13 @@ fun stdDir () : String ! { Process | e } = Path.join (Path.join (idyllHome ()) "
 
 -- Idyll's home directory: `$IDYLL_HOME`, else `~/.idyll`. Std is written out
 -- there, git dependencies are fetched there, and the prompt keeps the
--- lessons of `:learn` done there.
+-- lessons of `:learn` done there. A variable set to nothing is as one not
+-- set.
 @pub fun idyllHome () : String ! { Process | e } =
-  match getEnv "IDYLL_HOME" with
+  let set = \name -> M.andThen (\v -> if S.isEmpty v then None else Just v) (getEnv name) in
+  match set "IDYLL_HOME" with
   | Just h -> h
-  | None -> Path.join (M.unwrapOr (M.unwrapOr "." (getEnv "HOME")) (getEnv "USERPROFILE")) ".idyll"
+  | None -> Path.join (M.unwrapOr (M.unwrapOr "." (set "HOME")) (set "USERPROFILE")) ".idyll"
 
 -- Whether `dir` is where this compiler writes Std out (`stdDir`): a file
 -- under it is Std's own, as this compiler holds it and has compiled it,

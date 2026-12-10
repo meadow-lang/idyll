@@ -16,6 +16,7 @@
 
 use Std.Collections.Vector as V
 use Std.String as S
+use Std.Char as Ch
 
 -- What an exercise asks for.
 @pub data Kind = Define | Fix | Predict
@@ -27,8 +28,8 @@ use Std.String as S
 
 -- An exercise: what to do, a line each (wrapped as shown); what `:try`
 -- puts on the prompt for it ("" for nothing); the declaration asked for and
--- its type; the tests, each an expression and what the prompt says of it
--- (only its type, if that starts with `:`); for a prediction, its answer;
+-- its type; the tests, each an expression and what the prompt says of it;
+-- for a prediction, its answer;
 -- the hints, each telling more; a model solution, entered as it is (an
 -- answer as `:answer` takes it); a plausible wrong one, which the check
 -- turns down; and why the solution works.
@@ -60,13 +61,12 @@ use Std.String as S
 }
 
 -- Something a lesson uses, declared for it: its name, what it needs first,
--- its source, and the names it declares, each with the type it is checked
--- against to see whether the session's is the same one.
+-- and its source. No given is named as an exercise is, so that what the
+-- course declares is never taken for a learner's answer.
 @pub record Given = {
   name : String,
   needs : [String],
-  source : String,
-  types : [(String, String)]
+  source : String
 }
 
 -- Each part of the course: its title, and the words `:learn` takes for it.
@@ -81,119 +81,57 @@ use Std.String as S
 -- What the lessons use, each after what it needs.
 @pub def givens : [Given] =
   [
-    Given {
-      name = "Nat",
-      needs = [],
-      source = "data Nat = Z | S Nat\nuse Nat.*",
-      types = [("Nat", "Type"), ("Z", "Nat"), ("S", "Nat -> Nat")]
-    },
+    Given { name = "Nat", needs = [], source = "data Nat = Z | S Nat\nuse Nat.*" },
     Given {
       name = "Vec",
       needs = ["Nat"],
-      source = "data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\nuse Vec.*",
-      types = [("Vec", "Nat -> Type -> Type"), ("Nil", "Vec Z a"), ("Cons", "a -> Vec n a -> Vec (S n) a")]
+      source = "data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\nuse Vec.*"
     },
+    Given { name = "plus", needs = ["Nat"], source = "plus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)" },
     Given {
-      name = "plus",
-      needs = ["Nat"],
-      source = "plus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)",
-      types = [("plus", "Nat -> Nat -> Nat")]
+      name = "sumVec",
+      needs = ["Vec"],
+      source = "sumVec : Vec n Int -> Int\nsumVec Nil = 0\nsumVec (Cons x xs) = x + sumVec xs"
     },
     Given {
       name = "Fin",
       needs = ["Nat"],
-      source = "data Fin : Nat -> Type where\n  FZ : Fin (S n)\n  FS : Fin n -> Fin (S n)\nuse Fin.*",
-      types = [("Fin", "Nat -> Type"), ("FZ", "Fin (S n)"), ("FS", "Fin n -> Fin (S n)")]
+      source = "data Fin : Nat -> Type where\n  FZ : Fin (S n)\n  FS : Fin n -> Fin (S n)\nuse Fin.*"
     },
     Given {
       name = "Eq",
       needs = [],
-      source = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*",
-      types = [("Eq", "{a : Type} -> a -> a -> Type"), ("Refl", "{a : Type} -> {x : a} -> Eq x x")]
+      source = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*"
     },
     Given {
       name = "cong",
       needs = ["Eq"],
-      source = "cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl",
-      types = [("cong", "{a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)")]
+      source = "cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl"
     },
-    Given {
-      name = "sym",
-      needs = ["Eq"],
-      source = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym Refl = Refl",
-      types = [("sym", "{a : Type} -> {x y : a} -> Eq x y -> Eq y x")]
-    },
-    Given {
-      name = "Void",
-      needs = [],
-      source = "data Void",
-      types = [("Void", "Type")]
-    },
-    Given {
-      name = "zeroNotSucc",
-      needs = ["Nat", "Eq", "Void"],
-      source = "zeroNotSucc : {n : Nat} -> Eq Z (S n) -> Void\nzeroNotSucc p impossible",
-      types = [("zeroNotSucc", "{n : Nat} -> Eq Z (S n) -> Void")]
-    },
-    Given {
-      name = "succInj",
-      needs = ["Nat", "Eq"],
-      source = "succInj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m\nsuccInj Refl = Refl",
-      types = [("succInj", "{n m : Nat} -> Eq (S n) (S m) -> Eq n m")]
-    },
-    Given {
-      name = "Dec",
-      needs = ["Void"],
-      source = "data Dec (p : Type) = Yes p | No (p -> Void)\nuse Dec.*",
-      types = [("Dec", "Type -> Type"), ("Yes", "{p : Type} -> p -> Dec p"), ("No", "{p : Type} -> (p -> Void) -> Dec p")]
-    },
-    Given {
-      name = "isYes",
-      needs = ["Dec"],
-      source = "isYes : {p : Type} -> Dec p -> Bool\nisYes (Yes x) = True\nisYes (No f) = False",
-      types = [("isYes", "{p : Type} -> Dec p -> Bool")]
-    },
+    Given { name = "Void", needs = [], source = "data Void" },
+    Given { name = "zNotS", needs = ["Nat", "Eq", "Void"], source = "zNotS : {n : Nat} -> Eq Z (S n) -> Void\nzNotS p impossible" },
+    Given { name = "sNotZ", needs = ["Nat", "Eq", "Void"], source = "sNotZ : {n : Nat} -> Eq (S n) Z -> Void\nsNotZ p impossible" },
+    Given { name = "succInj", needs = ["Nat", "Eq"], source = "succInj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m\nsuccInj Refl = Refl" },
+    Given { name = "Dec", needs = ["Void"], source = "data Dec (p : Type) = Yes p | No (p -> Void)\nuse Dec.*" },
+    Given { name = "isYes", needs = ["Dec"], source = "isYes : {p : Type} -> Dec p -> Bool\nisYes (Yes x) = True\nisYes (No f) = False" },
     Given {
       name = "Sigma",
       needs = [],
-      source = "data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\nuse Sigma.*",
-      types = [("Sigma", "(a : Type) -> (a -> Type) -> Type")]
+      source = "data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\nuse Sigma.*"
     },
-    Given {
-      name = "first",
-      needs = ["Sigma"],
-      source = "first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a\nfirst (Sigma x y) = x",
-      types = [("first", "{a : Type} -> {b : a -> Type} -> Sigma a b -> a")]
-    },
+    Given { name = "first", needs = ["Sigma"], source = "first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a\nfirst (Sigma x y) = x" },
     Given {
       name = "LTE",
       needs = ["Nat"],
-      source = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\nuse LTE.*",
-      types = [("LTE", "Nat -> Nat -> Type"), ("LTEZero", "LTE Z n"), ("LTESucc", "LTE n m -> LTE (S n) (S m)")]
+      source = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\nuse LTE.*"
     },
-    Given {
-      name = "lteDown",
-      needs = ["LTE"],
-      source = "lteDown : LTE (S m) (S n) -> LTE m n\nlteDown (LTESucc p) = p",
-      types = [("lteDown", "LTE (S m) (S n) -> LTE m n")]
-    },
-    Given {
-      name = "Ty",
-      needs = [],
-      source = "data Ty = TInt | TBool\nuse Ty.*",
-      types = [("Ty", "Type"), ("TInt", "Ty"), ("TBool", "Ty")]
-    },
-    Given {
-      name = "Val",
-      needs = ["Ty"],
-      source = "Val : Ty -> Type\nVal TInt = Int\nVal TBool = Bool",
-      types = [("Val", "Ty -> Type")]
-    },
+    Given { name = "lteDown", needs = ["LTE"], source = "lteDown : LTE (S m) (S n) -> LTE m n\nlteDown (LTESucc p) = p" },
+    Given { name = "Ty", needs = [], source = "data Ty = TInt | TBool\nuse Ty.*" },
+    Given { name = "Val", needs = ["Ty"], source = "Val : Ty -> Type\nVal TInt = Int\nVal TBool = Bool" },
     Given {
       name = "Expr",
       needs = ["Ty"],
-      source = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*",
-      types = [("Expr", "Ty -> Type"), ("Num", "Int -> Expr TInt"), ("If", "Expr TBool -> Expr t -> Expr t -> Expr t")]
+      source = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*"
     }
   ]
 
@@ -265,7 +203,7 @@ use Std.String as S
           "in `Type`; a type that quantifies over all of `Type` can't be in `Type`",
           "itself (that way lies a paradox), so it is one universe up."
         ],
-      example = "let id : (a : [0] Type) -> a -> a = \\a x -> x in id Int 3",
+      example = "id : (a : [0] Type) -> a -> a\nid a x = x",
       exercise =
         Exercise {
           kind = Kind.Predict,
@@ -867,7 +805,7 @@ use Std.String as S
       id = "sigma",
       title = "Dependent pairs",
       part = 3,
-      uses = ["Nat", "Vec", "Sigma", "first"],
+      uses = ["Nat", "Vec", "sumVec", "Sigma", "first"],
       text =
         [
           "How long is a vector after `filter`? That depends on its elements, so",
@@ -880,7 +818,7 @@ use Std.String as S
           "The second part's type depends on the first part's value:",
           "`Sigma Nat (\\k -> Vec k Int)` is a length `k` and a `Vec k Int`. Make one",
           "with `Sigma k v`, take one apart by matching on `Sigma k v`, and",
-          "`first` gives the length."
+          "`first` gives the length. (`sumVec` adds up a `Vec n Int`.)"
         ],
       example = "",
       exercise =
@@ -897,7 +835,9 @@ use Std.String as S
           tests =
             [
               ("first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "S (S Z) : Nat"),
-              ("first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "Z : Nat")
+              ("first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "Z : Nat"),
+              ("case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> sumVec v", "5 : Int"),
+              ("case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> sumVec v", "3 : Int")
             ],
           answer = Answer.Said [],
           hints =
@@ -914,7 +854,7 @@ use Std.String as S
       id = "decidable",
       title = "Deciding equality",
       part = 3,
-      uses = ["Nat", "Eq", "cong", "sym", "Void", "zeroNotSucc", "succInj", "Dec", "isYes"],
+      uses = ["Nat", "Eq", "cong", "Void", "zNotS", "sNotZ", "succInj", "Dec", "isYes"],
       text =
         [
           "A `Bool` says whether, but not why. `Dec p` says which, with a proof:",
@@ -923,11 +863,12 @@ use Std.String as S
           "",
           "`Yes` holds a proof of `p`; `No` a proof that there is none, a function",
           "that would turn one into a `Void`. Whether two `Nat`s are equal: both",
-          "`Z`, yes; `Z` and `S m`, no (`zeroNotSucc`); `S n` and `S m`, whatever",
-          "`n` and `m` are, carried up a level.",
+          "`Z`, yes; `Z` and `S m`, no; `S n` and `S m`, whatever `n` and `m` are,",
+          "carried up a level.",
           "",
-          "`sym`, `cong`, `zeroNotSucc` and `succInj : Eq (S n) (S m) -> Eq n m`",
-          "are here to use."
+          "Here to use: `zNotS : Eq Z (S n) -> Void` and `sNotZ : Eq (S n) Z ->",
+          "Void` (each proved by `impossible`), `succInj : Eq (S n) (S m) -> Eq n m`",
+          "and `cong`."
         ],
       example = "",
       exercise =
@@ -941,12 +882,11 @@ use Std.String as S
           answer = Answer.Said [],
           hints =
             [
-              "`?same` is `Yes Refl`, and `?zs` is `No zeroNotSucc`.",
-              "`?sz` turns the proof around first: `No (\\(r : Eq (S n) Z) -> zeroNotSucc (sym r))`.",
+              "`?same` is `Yes Refl`; `?zs` is `No zNotS`, and `?sz` is `No sNotZ`.",
               "`?ss` asks about `n` and `m`: `case decEq n m of`, then `Yes p -> Yes (cong S p)` and `No f -> No (\\(q : Eq (S n) (S m)) -> f (succInj q))`."
             ],
-          solution = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = Yes Refl\ndecEq Z (S m) = No zeroNotSucc\ndecEq (S n) Z = No (\\(r : Eq (S n) Z) -> zeroNotSucc (sym r))\ndecEq (S n) (S m) = case decEq n m of\n  Yes p -> Yes (cong S p)\n  No f -> No (\\(q : Eq (S n) (S m)) -> f (succInj q))",
-          wrong = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = Yes Refl\ndecEq Z (S m) = No zeroNotSucc\ndecEq (S n) Z = No (\\(r : Eq (S n) Z) -> zeroNotSucc (sym r))\ndecEq (S n) (S m) = ?ss",
+          solution = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = Yes Refl\ndecEq Z (S m) = No zNotS\ndecEq (S n) Z = No sNotZ\ndecEq (S n) (S m) = case decEq n m of\n  Yes p -> Yes (cong S p)\n  No f -> No (\\(q : Eq (S n) (S m)) -> f (succInj q))",
+          wrong = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = Yes Refl\ndecEq Z (S m) = No zNotS\ndecEq (S n) Z = No sNotZ\ndecEq (S n) (S m) = ?ss",
           why = ["Every answer comes with its reason: a `Refl` built up with `cong S`, or a function that would turn a proof of equality into a `Void`."]
         }
     },
@@ -1016,7 +956,7 @@ use Std.String as S
           "Matching on an `Expr t` teaches `t`: an `Add` makes it `TInt`, and then",
           "the result, `Val t`, is an `Int`."
         ],
-      example = "Add (Num 1) (Truth True)",
+      example = "If (Less (Num 1) (Num 2)) (Num 3) (Num 4)",
       exercise =
         Exercise {
           kind = Kind.Define,
@@ -1024,7 +964,14 @@ use Std.String as S
           start = "eval : Expr t -> Val t\neval (Num n) = ?num\neval (Truth b) = ?truth\neval (Add x y) = ?add\neval (Less x y) = ?less\neval (If c x y) = ?if",
           name = "eval",
           want = "Expr t -> Val t",
-          tests = [("eval (If (Less (Num 1) (Num 2)) (Add (Num 40) (Num 2)) (Num 0))", "42 : Int"), ("eval (Less (Num 3) (Num 2))", "False : Bool")],
+          tests =
+            [
+              ("eval (If (Less (Num 1) (Num 2)) (Add (Num 40) (Num 2)) (Num 0))", "42 : Int"),
+              ("eval (If (Less (Num 3) (Num 2)) (Num 1) (Num 2))", "2 : Int"),
+              ("eval (Less (Num 3) (Num 2))", "False : Bool"),
+              ("eval (Less (Num 1) (Num 2))", "True : Bool"),
+              ("eval (If (Truth True) (Truth False) (Truth True))", "False : Bool")
+            ],
           answer = Answer.Said [],
           hints =
             [
@@ -1071,3 +1018,115 @@ use Std.String as S
   V.filter (\(g : Given) -> V.elem g.name everything) givens
 
 fun distinctNames (xs : [String]) : [String] = V.foldl (\acc x -> if V.elem x acc then acc else V.pushBack acc x) [] xs
+
+-- Names a course never declares: what is called by these names is checked
+-- by type alone, and each can end anything when it fails, so a proof that
+-- uses one proves nothing (an `arrayGet` past the end is any type at all).
+@pub def partialNatives : [String] = ["arrayGet", "arraySet", "arraySlice", "arrayPop"]
+
+-- --- declarations, as text ------------------------------------------------------
+
+-- A program's top-level declarations, in order: each its key (`keyOf`) and
+-- its text, with the attributes and comments just above it. The lines of
+-- one declaration -- a signature and its equations, or a data type and
+-- the `use T.*` after it -- are one declaration, as are the lines set in
+-- under them.
+@pub fun declarationsOf (text : String) : [(String, String)] =
+  let step =
+    \acc line ->
+      match acc with
+      | (done, pending) ->
+          let top = not (S.isEmpty line) and not (S.startsWith " " line) and not (S.startsWith "\t" line) in
+          let n = V.len done in
+          if not top then
+            (match V.last done with
+             | Just (k, t) -> (V.pushBack (V.take done (n - 1)) (k, t ++ "\n" ++ line), pending)
+             | None -> (done, if S.isEmpty line then pending else V.pushBack pending line))
+          else if S.startsWith "@" line or S.startsWith "--" line then (done, V.pushBack pending line)
+          else
+            let key = keyOf line in
+            match V.last done with
+            | Just (k, t) ->
+                if k == key and V.isEmpty pending then (V.pushBack (V.take done (n - 1)) (k, t ++ "\n" ++ line), [])
+                else (V.pushBack done (key, S.join "\n" (V.pushBack pending line)), [])
+            | None -> (V.pushBack done (key, S.join "\n" (V.pushBack pending line)), [])
+  in
+  fst (V.foldl step ([], []) (S.split "\n" text))
+
+-- What a top-level line is about: a signature's or an equation's name, a
+-- data type's, or, for `use T.*`, the type `T`, whose constructors it
+-- brings in.
+@pub fun keyOf (line : String) : String =
+  let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.trim line)) in
+  let first = V.getOr "" words 0 in
+  if first == "data" or first == "record" then nameIn (V.getOr "" words 1)
+  else if first == "use" then
+    (let p = V.getOr "" words 1 in if S.endsWith ".*" p then S.slice p 0 (S.byteLength p - 2) else "use " ++ p)
+  else nameIn first
+
+-- The name a word starts with: up to a `:` or `(`; an operator's `(++)` as
+-- it is.
+fun nameIn (word : String) : String =
+  if S.startsWith "(" word then word
+  else S.fromChars (V.takeWhile (\c -> Ch.isAlphaNum c or c == '_' or c == '\'') (S.chars word))
+
+-- The names an entry declares: each top-level line that is a signature, an
+-- equation (with a `=` of its own, or `impossible`), or a data type. An
+-- expression that starts with a name declares nothing.
+@pub fun declaredBy (text : String) : [String] =
+  let declaring =
+    \line ->
+      let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " line) in
+      let first = V.getOr "" words 0 in
+      let top = not (S.isEmpty line) and not (S.startsWith " " line) and not (S.startsWith "\t" line) in
+      top and not (S.startsWith "@" line) and not (S.startsWith "--" line) and not (V.elem first ["let", "case", "if", "use", "\\"])
+        and (first == "data" or first == "record" or V.getOr "" words 1 == ":" or S.endsWith ":" first or definesWith line or V.last words == Just "impossible")
+  in
+  V.foldl (\acc line -> (let k = keyOf line in if declaring line and not (S.isEmpty k) and not (V.elem k acc) then V.pushBack acc k else acc)) [] (S.split "\n" text)
+
+-- Whether a line has a `=` of its own, not one of an operator's (`==`,
+-- `<=`, `=>`).
+@pub fun definesWith (line : String) : Bool =
+  let cs = S.chars line in
+  let n = V.len cs in
+  let operator = \c -> c == '=' or c == '<' or c == '>' or c == '/' or c == '!' or c == ':' or c == '|' in
+  V.any
+    (\i ->
+      V.getOr ' ' cs i == '=' and not (i > 0 and operator (V.getOr ' ' cs (i - 1))) and not (i + 1 < n and operator (V.getOr ' ' cs (i + 1))))
+    (V.range 0 n)
+
+-- The words of a text that could be names.
+@pub fun wordsIn (text : String) : [String] =
+  let flush = \acc now -> if V.isEmpty now then acc else V.pushBack acc (S.fromChars now) in
+  let (words, last) =
+    V.foldl
+      (\acc c -> match acc with | (ws, now) -> if Ch.isAlphaNum c or c == '_' or c == '\'' then (ws, V.pushBack now c) else (flush ws now, []))
+      ([], [])
+      (S.chars text)
+  in
+  flush words last
+
+-- The declarations `names` reach: theirs, and those theirs name, and so on.
+-- A data type is named by its constructors as well as by its name.
+@pub fun reachedFrom (names : [String]) (decls : [(String, String)]) : [(String, String)] =
+  let aliases =
+    \d -> match d with
+      | (k, t) -> if V.any (\line -> S.startsWith "data " line) (S.split "\n" t) then V.pushBack (V.filter (\w -> Ch.isUpper (V.getOr ' ' (S.chars w) 0)) (wordsIn t)) k else [k]
+  in
+  let rec grow wanted taken =
+    let more = V.filter (\i -> not (V.elem i taken) and V.any (\a -> V.elem a wanted) (aliases (V.getOr ("", "") decls i))) (V.range 0 (V.len decls)) in
+    if V.isEmpty more then taken
+    else grow (V.append wanted (V.concatMap (\i -> wordsIn (snd (V.getOr ("", "") decls i))) more)) (V.append taken more)
+  in
+  let taken = grow names [] in
+  V.concatMap (\i -> if V.elem i taken then [V.getOr ("", "") decls i] else []) (V.range 0 (V.len decls))
+
+-- `text` without the declarations of `names` (`declarationsOf`), their
+-- attributes and comments with them.
+@pub fun withoutDeclarations (names : [String]) (text : String) : String =
+  let kept = V.filter (\d -> not (V.elem (fst d) names)) (declarationsOf text) in
+  if V.isEmpty kept then "" else S.join "\n" (V.map snd kept) ++ "\n"
+
+-- A text with its spaces and line breaks made one space each: two sources
+-- alike but for how they are set out are the same.
+@pub fun spacedOut (text : String) : String = S.join " " (V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.join " " (S.split "\n" (S.join "" (S.split "\r" text))))))
