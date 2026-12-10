@@ -208,12 +208,21 @@ pub fn run(cut: &str, how: &Running) -> Ran {
         Some(s) if s.success() => Outcome::Answered(answer),
         Some(s) => {
             let code = s.code().unwrap_or(-1);
-            // the runtime's own account of an error is its last line
-            match lines.last().and_then(|l| l.strip_prefix("error: ")) {
-                // (Meadow's, about the Cut, names the file)
+            // The runtime's own account of an error is its last line. Meadow
+            // says one about the Cut as `error: ` and naming the file; a
+            // program's own failure (an abort, a division by zero) it says
+            // bare with status 1, as `meadow run` and Silo's executables do
+            // (since Meadow 6334409, 2026-12-07; `error: ` before that).
+            let last = lines.last().copied().unwrap_or("");
+            match last.strip_prefix("error: ") {
                 Some(why) if why.contains("program.cut") => Outcome::Failed(refused(why)),
                 Some(why) if code == 1 => {
                     let why = why.to_string();
+                    lines.pop();
+                    Outcome::Stopped(why)
+                }
+                None if code == 1 && !last.trim().is_empty() => {
+                    let why = last.to_string();
                     lines.pop();
                     Outcome::Stopped(why)
                 }
