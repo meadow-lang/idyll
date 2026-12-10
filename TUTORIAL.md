@@ -1959,10 +1959,40 @@ one, and `#[;]` the empty array.
 #[10; 99; 30] : Array Int
 > arrayGet #[10; 20; 30] 5
 : Int
-(stopped: arrayGet: index 5 out of bounds (len 3))
+(exited with 1)
 ```
 
-An index outside the array stops the program, as dividing by zero does.
+An index outside the array aborts: `arrayGet` checks the index, and if
+it is not one of the array's, it performs `Abort` (see [The world and
+`main`](#the-world-and-main)), whose message, `arrayGet: index 5 out of
+bounds (len 3)`, goes to standard error. Its type says so:
+
+```
+arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+```
+
+A pure function that could stop instead would be a term of any type at
+all, and so a proof of anything (see [Types are total](#types-are-total)).
+The read that is pure, `arrayAt`, takes a proof that the index is in
+range, at grade `0`; `arrayIndex xs i` is the test a program would make
+anyway, `0 <= i` and `i < arrayLen xs`, and gives that proof (an
+`InBounds i (arrayLen xs)`) in the branch where it holds:
+
+```
+> get : Array Int -> Int -> Int
+get xs i = case arrayIndex xs i of
+  Just ok -> arrayAt xs i ok
+  Nothing -> 0
+
+get : Array Int -> Int -> Int
+> (get #[10; 20; 30] 2, get #[10; 20; 30] 5)
+(30, 0) : (Int, Int)
+```
+
+The proof is erased, so `arrayAt` reads with no check at run time: the
+only test is the one the program made. A proof for one index, or one
+array, is no proof for another; the types tell them apart.
+
 `Array` and its operations are declared in the prelude as **natives**:
 `@native`, on a signature with no equations, declares something each
 back end implements itself, so the declaration is only its type.
@@ -1970,7 +2000,7 @@ back end implements itself, so the declaration is only its type.
 | Native | Type (all `{a : Type} -> ..`) |
 | --- | --- |
 | `arrayLen` | `(xs : [0..1] Array a) -> Int` |
-| `arrayGet` | `(xs : [0..1] Array a) -> Int -> a` |
+| `arrayAt` | `(xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a` |
 | `arrayGetOr` | `(d : [0..1] a) -> (xs : [0..1] Array a) -> Int -> a`: `d` outside it |
 | `arraySet` | `(xs : [0..1] Array a) -> Int -> a -> Array a` |
 | `arrayPush`, `arrayPop` | `Array a -> a -> Array a`; `(xs : [0..1] Array a) -> Array a`, all but the last |
@@ -1986,19 +2016,25 @@ so the array is taken with `[0..1]`, and one used twice is a `[]` value:
 
 ```
 > sumTo : Array Int -> Int
-sumTo xs = arrayLen xs + arrayGet xs 0
+sumTo xs = arrayLen xs + arrayGetOr 0 xs 0
 
 sumTo : Array Int -> Int
 > sumTo #[40; 2]
 42 : Int
 ```
 
+`arraySet` and `arrayPop` still stop the program outside the array, as
+dividing by zero does. What they give is an array, as what dividing gives
+is an `Int`: a type that has values anyway, so one that stops proves
+nothing that was not so, and they stay pure.
+
 The standard library has the rest (see [The standard
 library](#the-standard-library)): `Std.Collections.Array` with `map`,
-folds, `get` giving a `Maybe`, and indices whose type says they are in
-range; `Std.Collections.MArray`, arrays used linearly and so always
-changed in place; and `Std.Collections.Vector`, persistent vectors built
-of arrays.
+folds, `get` giving a `Maybe`, and indices that carry their proof
+(`checkIndex`, `at`), none of which aborts; `Std.Collections.MArray`,
+arrays used linearly and so always changed in place, read with
+`tryRead`, `readOr`, or `read`, which aborts; and
+`Std.Collections.Vector`, persistent vectors built of arrays.
 
 ## Pattern matching
 
@@ -2557,6 +2593,29 @@ Cons 1 Nil : Vec (S Z) Int
 
 A value of grade `0` with more than one constructor it could be still
 can't be matched on: choosing between them would mean looking at it.
+
+"Only total code" means a pure term must not fail either. One that stops
+the program is, to the types, a value of whatever type it was given: if
+reading past the end of an array were pure, `arrayGet #[;] 0 : Void`
+would be a proof of `Void`, and from that anything follows. So what can
+fail at run time, giving a value of any type, has an effect that says
+so, as `arrayGet` has `Abort`; or it takes a proof that it won't, as
+`arrayAt` does (see [Arrays](#arrays)):
+
+```
+> data Void
+
+Void : Type
+> boom : Void
+boom = arrayGet #[;] 0
+
+Error: effects not allowed
+   │ ╰── this has the effects Abort, but its type allows none
+```
+
+(Dividing by zero and `arraySet` past the end still stop the program:
+what they would give is an `Int` or an array, types with values anyway,
+so stopping instead proves nothing that was not so.)
 
 ### Your own effects
 
@@ -3329,8 +3388,8 @@ is nothing to install.
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `append`, `zip`, `splitAt`, `fromList`, ... |
-| `Std.Collections.Array` | the rest of [arrays](#arrays): `get`, `set`, `map`, `foldl`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Fin (size xs)` |
-| `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `read`, `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
+| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
+| `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
 | `Std.Collections.Vector` | `Vector a`, Meadow's persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, ... |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
 | `Std.Collections.HashMap` | `HashMap k v`, Meadow's hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
@@ -3350,7 +3409,7 @@ is nothing to install.
 | `Std.Log` | the prelude's `Log`, as Meadow's: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |
 | `Std.Ref` | shared mutable cells, as Meadow's: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
-| `Std.St` | state changed in place, as Meadow's but linear rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), and an array, `StArray a` (`newArray`, `get`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
+| `Std.St` | state changed in place, as Meadow's but linear rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), and an array, `StArray a` (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.State` | an effect: `get`, `put`, `modify`, and `runState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
@@ -3403,9 +3462,9 @@ Error: unsolved metavariable
 
 (`fromList` takes a list to a vector of the list's length, which its type
 computes: `Vec (Std.Collections.List.size xs) a`.) An array's length isn't
-in its type, but an index can be checked once and then carry the proof:
-`checkIndex xs i` gives a `Fin (size xs)`, which `at` takes and cannot
-fail with.
+in its type, but an index can be checked once and then carry the proof
+(see [Arrays](#arrays)): `checkIndex xs i` gives an `Index (arrayLen xs)`,
+which `at` takes and cannot fail with.
 
 ```
 > use Std.Collections.Array (checkIndex, at)

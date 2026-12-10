@@ -754,6 +754,13 @@ handles (`UnhandledEffects` if not).
 - `effect E where op : a -> b` declares `E : Effect` and
   `op : a -> b ! E`.
 - `@native` declares a type or an operation that every back end implements.
+  Its type is checked to take as many arguments at run time as the native
+  does (`native` in `Decl.mw`), after any implicit ones, then as many
+  proofs at grade 0 as it takes (`proofsOf`): `arrayAt`'s one, an
+  `InBounds i (arrayLen xs)`, without which a read past the end would be a
+  pure term of any type, and so a proof of anything. A proof is erased, as
+  an implicit argument is: the CEK machine waits for it and does not look
+  at it, and the lowering skips it.
 
 The data types are then checked for strict positivity (`Positivity.mw`): a
 type may occur in its own fields only to the right of every arrow, since
@@ -1132,7 +1139,8 @@ Meadow's.)
 The Cut corpus (`cut-corpus/`, which `idyllic-cut` writes) runs on Glade:
 all 276 programs pass, the 19 with handlers among them, and on Silo too.
 
-A primitive whose answer is whatever was stored (`arrayGet`) has it bound at
+A primitive whose answer is whatever was stored (`arrayGet`, which is what
+the native `arrayAt` lowers to, its proof erased) has it bound at
 the element's representation before it goes on: given straight to a
 continuation, whose representation is always `ptr`, it would be taken for a
 pointer, which Glade survives (its values carry tags) and Silo does not.
