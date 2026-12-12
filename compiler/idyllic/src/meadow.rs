@@ -15,6 +15,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use idyllic_cut::lower::EXIT_MARK;
+
 /// What a program's answer is written after.
 pub const ANSWER_MARK: char = '\u{1e}';
 
@@ -145,6 +147,7 @@ pub fn run(cut: &str, how: &Running) -> Ran {
         let mut kept = Vec::new();
         let mut buf = [0u8; 4096];
         let mut answering = false;
+        let mut held = false;
         let mark = ANSWER_MARK.to_string();
         loop {
             let n = match stdout.read(&mut buf) {
@@ -163,8 +166,19 @@ pub fn run(cut: &str, how: &Running) -> Ran {
                     }
                     None => text,
                 };
+                // The exit's mark is the runner's, not the program's, and is
+                // the last thing written: a U+001F that ends what has come so
+                // far is held back until more comes after it.
+                let mut shown = shown.to_vec();
+                if std::mem::take(&mut held) {
+                    shown.insert(0, EXIT_MARK as u8);
+                }
+                if !answering && shown.last() == Some(&(EXIT_MARK as u8)) {
+                    shown.pop();
+                    held = true;
+                }
                 let mut o = std::io::stdout();
-                let _ = o.write_all(shown);
+                let _ = o.write_all(&shown);
                 let _ = o.flush();
             } else {
                 kept.extend_from_slice(chunk);
@@ -200,21 +214,43 @@ pub fn run(cut: &str, how: &Running) -> Ran {
         Some(at) => (out[..at].to_string(), Some(out[at + ANSWER_MARK.len_utf8()..].to_string())),
         None => (out, None),
     };
+    // whether the program exited of its own accord, which it marks as the
+    // last thing it writes (a U+001F of the program's own, before, is kept)
+    let exited = printed.ends_with(EXIT_MARK);
+    let printed = match printed.strip_suffix(EXIT_MARK) {
+        Some(before) => before.to_string(),
+        None => printed,
+    };
     // standard error without Meadow's account of a build
     let mut lines: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
     let outcome = match status {
         None if how.timeout.is_some_and(|t| started.elapsed() >= t) => Outcome::TimedOut(how.timeout.expect("checked")),
         None => Outcome::Failed("meadow did not finish".into()),
         Some(s) if s.success() => Outcome::Answered(answer),
+        Some(s) if exited => Outcome::Exited(s.code().unwrap_or(-1)),
         Some(s) => {
             let code = s.code().unwrap_or(-1);
-            // the runtime's own account of an error is its last line
-            match lines.last().and_then(|l| l.strip_prefix("error: ")) {
-                // (Meadow's, about the Cut, names the file)
+            // The runtime's own account of an error is its last line. Meadow
+            // says one about the Cut as `error: ` and naming the file; a
+            // program's own failure (an abort, a division by zero) it says
+            // bare with status 1, as `meadow run` and Silo's executables do
+            // (since Meadow 6334409, 2026-12-07; `error: ` before that). A
+            // program that exits itself, after saying why or not, marked its
+            // exit, and is not here.
+            // (the last line that says anything: blank ones after it are
+            // the runtime's too, and go with it)
+            let at = lines.iter().rposition(|l| !l.trim().is_empty());
+            let last = at.map_or("", |i| lines[i]);
+            match last.strip_prefix("error: ") {
                 Some(why) if why.contains("program.cut") => Outcome::Failed(refused(why)),
                 Some(why) if code == 1 => {
                     let why = why.to_string();
-                    lines.pop();
+                    lines.truncate(at.unwrap_or(0));
+                    Outcome::Stopped(why)
+                }
+                None if code == 1 && at.is_some() => {
+                    let why = last.to_string();
+                    lines.truncate(at.unwrap_or(0));
                     Outcome::Stopped(why)
                 }
                 _ => Outcome::Exited(code),

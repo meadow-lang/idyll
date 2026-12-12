@@ -634,6 +634,19 @@ fn files_are_written_read_and_listed() {
 fn exit_and_a_failed_test_end_the_program() {
     let out = accepts("main () = let u = putStrLn \"bye\" in exit 3\n");
     assert_eq!((out.printed.as_str(), &out.evaluation), ("bye\n", &Some(Evaluation::Exited(3))));
+    // a program that says why on standard error and exits 1 itself is not
+    // stopped by its runtime, though Meadow says a stop the same way
+    let out = accepts("main () = let u = putErr \"usage: it\\n\" in exit 1\n");
+    assert_eq!((&out.evaluation, out.errors.as_str()), (&Some(Evaluation::Exited(1)), "usage: it\n"));
+    // a U+001F of the program's own is kept, and is not taken for an exit
+    let out = accepts(
+        "main () = let u = putStr (\"a\" ++ charString (charFromCode 31) ++ \"b\\n\") in let x = 10 / (arrayLen (argv ()) * 0) in putStrLn (showInt x)\n",
+    );
+    assert_eq!(out.printed, "a\u{1f}b\n");
+    assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(_))), "{:?}", out.evaluation);
+    // and what it says on standard error is left as it says it
+    let out = accepts("main () = putErr \"x\\n\\n\\n\"\n");
+    assert_eq!(out.errors, "x\n\n\n");
     let out = accepts("main () = fail \"two is not three\"\n");
     // with the message, as the runtime words it
     assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("two is not three")), "{:?}", out.evaluation);
