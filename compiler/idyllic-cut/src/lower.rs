@@ -41,6 +41,11 @@ use idyllic_typecheck::{RecDef, TypeCheckResult};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
+/// What a program run by [`lower_marked`] writes on standard output just
+/// before it exits of its own accord (see [`Lower::exit_marked`]): a
+/// failure its runtime stops it with comes with none.
+pub const EXIT_MARK: char = '\u{1f}';
+
 /// The runtime's operation for each world operation of the prelude's that
 /// has one of the same shape.
 const NATIVE: &[(&str, &str)] = &[
@@ -329,15 +334,30 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
     // own code: a handler around everything, as Idyll's world does it
     let abort = l.ops.iter().find(|(u, op)| op.name == "abort" && l.symbols.get(u).is_some_and(|(p, _)| p == "Prelude")).map(|(u, _)| *u);
     let aborts = abort.filter(|u| mentions(&c, *u) || l.recs.values().any(|d| mentions(&d.core, *u)) || program_lets_mention(&program, toplevel.len(), *u));
+    // When run (marked), what the entry hands on goes through `b`, so that a
+    // handler of `exit` can go round it once it is known whether the
+    // program exits (see [`Lower::exit_marked`]).
+    let exit_mark = mark.map(|_| l.name("b"));
+    let k_inner = match &exit_mark {
+        Some(b) => Consumer::Var(b.clone()),
+        None => k_entry.clone(),
+    };
     let body = match aborts {
         Some(abort) => {
             let b = l.name("b");
             let body = l.term(&env, &c, Consumer::Var(b.clone()));
             let rep = l.rep_of(&env, &c);
             l.handled_by_entry = Some(abort);
-            l.abort_handler(abort, b, body, rep, k_entry)
+            l.abort_handler(abort, b, body, rep, k_inner)
         }
-        None => l.term(&env, &c, k_entry),
+        None => l.term(&env, &c, k_inner),
+    };
+    let body = match exit_mark {
+        Some(b) => {
+            let rep = l.rep_of(&env, &c);
+            l.exit_marked(b, body, rep, k_entry)
+        }
+        None => body,
     };
     l.defs.push(Def { symbol: entry.clone(), rep_vars: Vec::new(), effect_vars: Vec::new(), params: Vec::new(), conts: vec![k], row: None, body });
     let out = l.declarations(Some(entry), answer);
@@ -419,6 +439,46 @@ impl Lower<'_> {
             )],
         );
         let clause = Clause { op: abort_s, params: vec![Binder { name: message, rep: Rep::Str }], resumption: r, cont: kc, body: clause_body };
+        let (x, kr) = (self.name("x"), self.name("k"));
+        let ret = (Binder { name: x.clone(), rep }, kr.clone(), Statement::Cut(Producer::Var(x), Consumer::Var(kr)));
+        Statement::Handle(Box::new(Handle { clauses: vec![clause], ret, body_cont: b, body, cont: k }))
+    }
+
+    /// `body`, sending its value to `b`, run so that an `exit` of the
+    /// program's own -- one it performs, or `abort`'s or a goal's -- first
+    /// writes [`EXIT_MARK`] on standard output. Whoever runs it can then tell
+    /// a program that exits from one its runtime stops: Meadow says both
+    /// bare on standard error, with status 1. A program that never exits
+    /// gets no handler: `b` is bound around `body`, as `μb. body`.
+    fn exit_marked(&mut self, b: String, body: Statement, rep: Rep, k: Consumer) -> Statement {
+        let prelude_op = |l: &Self, name: &str| {
+            l.ops.iter().find(|(u, op)| op.name == name && l.symbols.get(u).is_some_and(|(p, _)| p == "Prelude")).map(|(u, op)| (*u, op.effect))
+        };
+        let unhandled = |b: String, body: Statement, k: Consumer| Statement::Cut(Producer::Mu(b, Box::new(body)), k);
+        let (Some((exit, process)), Some((put_str, console))) = (prelude_op(self, "exit"), prelude_op(self, "putStr")) else {
+            return unhandled(b, body, k);
+        };
+        if !self.performed.contains(&exit) {
+            return unhandled(b, body, k);
+        }
+        let (Some(exit_s), Some(put_str_s)) = (self.symbol(exit), self.symbol(put_str)) else {
+            return unhandled(b, body, k);
+        };
+        self.performed.insert(put_str);
+        self.effects.insert(console);
+        self.effects.insert(process);
+        let (code, r, kc, u, w) = (self.name("code"), self.name("r"), self.name("k"), self.name("u"), self.name("u"));
+        let then_exit = Statement::Perform(
+            exit_s.clone(),
+            vec![Producer::Var(code.clone())],
+            Consumer::MuTilde(Binder { name: w.clone(), rep: Rep::Unit }, Box::new(Statement::Cut(Producer::Var(w), Consumer::Var(kc.clone())))),
+        );
+        let clause_body = Statement::Perform(
+            put_str_s,
+            vec![Producer::Str(EXIT_MARK.to_string())],
+            Consumer::MuTilde(Binder { name: u, rep: Rep::Unit }, Box::new(then_exit)),
+        );
+        let clause = Clause { op: exit_s, params: vec![Binder { name: code, rep: Rep::I64 }], resumption: r, cont: kc, body: clause_body };
         let (x, kr) = (self.name("x"), self.name("k"));
         let ret = (Binder { name: x.clone(), rep }, kr.clone(), Statement::Cut(Producer::Var(x), Consumer::Var(kr)));
         Statement::Handle(Box::new(Handle { clauses: vec![clause], ret, body_cont: b, body, cont: k }))
