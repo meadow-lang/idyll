@@ -105,7 +105,7 @@ fun enteredShown db file =
           (match act db rest with
            | Reply.Said text -> after text
            | _ -> first)
-      | _ -> after (wordsColoured on "(that is entered; now type `:${name}` again, on a line of its own)")
+      | _ -> after (wordsColoured on "(`:${name}` is not done from there: type it on a line of its own)")
 
 -- A definition with a command the prompt has as its last line: the
 -- definition, the command's name, and the rest of its line.
@@ -974,7 +974,7 @@ fun setUp db (lesson : Lesson) =
   let named = listed (V.map (\f -> match f with | ((g : Given), _) -> g.name) found) in
   let number = show (indexOf lesson + 1) in
   let asked = lesson.exercise.name in
-  let already = if not (S.isEmpty asked) and V.elem asked (declaredBy before) then " You have a `${asked}` already: a definition of yours replaces it." else "" in
+  let already = if not (S.isEmpty asked) and V.elem asked (declaredBy before) then " You have declared `${asked}` already: a definition of yours replaces it." else "" in
   let missing = V.concatMap (\f -> match f with | ((g : Given), Had.Nothing) -> [g.source] | (_, Had.Part rest) -> [rest] | _ -> []) found in
   let other = notTheLessons found in
   if V.isEmpty found then S.trim already
@@ -1399,7 +1399,7 @@ fun entering (on : Bool) db file (entry : String) =
     if V.all (\n -> V.elem n (declaredBy (earlierIn db)) and saidOfName (M.unwrapOr [] (itemsIn (earlierIn db))) n == saidOfName items n or V.elem n given) (definedIn items) then
       let u = setSessionSource db file (S.trim (sourceOf terms)) in
       first ++ "\n" ++ enteredWith on db file
-    else first
+    else first ++ "\n" ++ wordsColoured on "(the expression after it was not run: enter it on its own)"
   else
     let ofGiven = V.filter (\n -> V.elem n given) (definedIn items) in
     let others = V.filter (\n -> (let words = saidOfName items n in words != saidOfName there n and not (V.any (\(g : Given) -> g.name == n and isGiven g words) givens))) ofGiven in
@@ -1762,6 +1762,11 @@ def entriesInCourse : [(String, [String], String)] =
     ("and the answer is kept", [":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs\ntail (Cons 1 Nil)", ":check"], "That's it"),
     ("an instance is entered again", ["trait Size (a : Type) where\n  size : a -> Int", "instance Size (List Int) where\n  size xs = 1", "instance Size (List Bool) where\n  size xs = 2", ":learn 3", "instance Size (List Int) where\n  size xs = 11", "size (1 :: Nil) + size (True :: Nil)"], "13 : Int"),
     ("a module is entered again", ["module M where\n  @pub\n  a1 : Int\n  a1 = 1\n", "use M (a1)", ":learn 3", "module M where\n  @pub\n  a1 : Int\n  a1 = 2\n", "a1"], "2 : Int"),
+    ("a `where` forgotten replaces nothing", ["y : Int\ny = 1", ":learn 3", "f x = y + x\n  y = 2", "y"], "1 : Int"),
+    ("nor does what is in a module", ["k : Int\nk = 1", ":learn 3", "module M where\n  k : Int\n  k = 5\n  k + 1", "k"], "1 : Int"),
+    ("an answer that says no in words", [":learn equality", ":answer It can't be accepted"], "Not quite"),
+    ("a number and more", [":learn 8", ":answer more than 2"], "Not quite"),
+    ("a number below zero", [":learn 8", ":answer -2"], "Not quite"),
     ("a goal that nothing run uses", ["xs : Int\nxs = ?later", "1 + 2"], "3 : Int"),
     ("an error is said once", [":learn 3", "foo = (", "foo : Int\nfoo = [", ":edit"], "foo : Int\nfoo = ["),
     ("`:edit`, all of a definition", [":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = ?r", "foo = 1", "tail (Cons x xs) = xs", ":edit tail"], "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"),
@@ -2184,7 +2189,7 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let later = shown "foo : Int\nfoo = 3\n:edit" in
   let a = assertEq (V.map waits ["foo = 3\n:check", "foo = 3\n:nosuch", "foo = 3\n  :: Nil"]) [False, True, True] "no empty line is wanted after one" in
   let b = assertEq (S.contains "That's it" hint, S.contains "Hint 1 of 2" hint) (True, True) "entered, and the command run" in
-  assertEq (S.contains "foo : Int" later, S.contains "type `:edit` again" later) (True, True) "or said to be for a line of its own"
+  assertEq (S.contains "foo : Int" later, S.contains "`:edit` is not done from there" later) (True, True) "or said to be for a line of its own"
 
 @test fun aParseErrorIsSaidOnce () =
   let db = batchSession () in

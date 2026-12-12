@@ -554,7 +554,7 @@ use Idyll.Items (Item, ItemKind)
           name = "",
           want = "",
           tests = [],
-          answer = Answer.Said ["2", "two"] ["not", "zero", "none", "one", "three", "four", "all"],
+          answer = Answer.Said ["2", "two"] ["not", "zero", "none", "one", "three", "four", "all", "more", "less", "fewer", "least", "most", "over", "under", "minus"],
           hints = ["Which combinations would need `n` to be `Z` and `S k` at once?"],
           solution = "2",
           wrong = "4",
@@ -686,7 +686,7 @@ use Idyll.Items (Item, ItemKind)
           name = "",
           want = "",
           tests = [],
-          answer = Answer.Said ["yes", "y", "yep", "yeah", "accepted", "true"] ["no", "n", "not", "isn", "never", "refused", "rejected", "false"],
+          answer = Answer.Said ["yes", "y", "yep", "yeah"] ["no", "n", "nope", "not", "isn", "never", "refused", "rejected", "false"],
           hints = ["Work out `plus (S Z) (S Z)` by the equations of `plus`, as the checker would."],
           solution = "yes",
           wrong = "no",
@@ -1143,12 +1143,13 @@ fun broken (word : String) (width : Int) : [String] =
 
 -- Whether `text` answers a question with one of `accepted`, whatever is
 -- around it ("2 equations", "(2)", "N=2", "yes!"), and with no other answer:
--- none of `against`, nor another number.
+-- none of `against`, nor another number, one below zero among them.
 @pub fun answersWith (accepted : [String]) (against : [String]) (text : String) : Bool =
   let plain = S.fromChars (V.map (\c -> if Ch.isAlphaNum c then c else ' ') (S.chars (S.toLower text))) in
   let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " plain) in
   let wrong = \w -> V.elem w against or (M.isSome (S.toInt w) and not (V.elem w accepted)) in
-  V.any (\w -> V.elem w accepted) words and not (V.any wrong words)
+  let below = V.any (\w -> M.isSome (S.toInt w) and S.contains ("-" ++ w) text) accepted in
+  V.any (\w -> V.elem w accepted) words and not (V.any wrong words) and not below
 
 -- A type someone answered with, without what may be around it: quotes or
 -- backticks, "it is", a full stop; and `type 1` for `Type 1`.

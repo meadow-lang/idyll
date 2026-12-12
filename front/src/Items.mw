@@ -208,8 +208,10 @@ fun nameOfDecl a (d : SurfaceDecl) : String =
 
 -- `text` without the columns every line of it is set in by, as one copied
 -- from a lesson's page is; or the lines after the first, if it was copied
--- from where its code begins: it parses only so, or the first is a signature
--- and one of the others an equation of the same name.
+-- from where its code begins: the first is a signature and one of the others
+-- an equation of the same name; or it parses only so, and is equations of one
+-- name. (Not whatever parses only so: the body of a module, or of a function
+-- whose `where` was forgotten, would be top-level definitions.)
 @pub fun setOut (text : String) : String =
   let lines = S.split "\n" text in
   let inset = \ls -> V.foldl (\acc l -> if S.isEmpty (S.trim l) then acc else min acc (S.byteLength l - S.byteLength (S.trimStart l))) 1000 ls in
@@ -222,7 +224,8 @@ fun nameOfDecl a (d : SurfaceDecl) : String =
     let tried = S.join "\n" (V.append (V.take lines 1) (out k rest)) in
     let name = V.getOr "" (S.split " " (V.getOr "" lines 0)) 0 in
     let again = S.startsWith (name ++ " : ") (V.getOr "" lines 0) and V.any (\l -> S.startsWith (name ++ " ") l and (S.contains " = " l or S.endsWith " impossible" l)) (out k rest) in
-    if k > 0 and k < 1000 and (again or M.isNone (itemsIn text)) and M.isSome (itemsIn tried) then tried else text
+    let one = S.contains " = " (V.getOr "" lines 0) and V.all (\l -> S.isEmpty l or S.startsWith " " l or S.startsWith (name ++ " ") l) (out k rest) in
+    if k > 0 and k < 1000 and (again or (one and M.isNone (itemsIn text))) and M.isSome (itemsIn tried) then tried else text
 
 -- --- tests ---------------------------------------------------------------------------
 
@@ -267,4 +270,6 @@ fun seen (text : String) : [(ItemKind, [String])] = V.map (\(it : Item) -> (it.k
   let e = assertEq (left "infixl 6 <+>, <->\n" "infixr 5 <+>", left "instance T (L I) where\n  a = 1\ninstance T (L B) where\n  a = 1\n" "instance T (L B) where\n  a = 2", left "module M where\n  a = 1\n" "module M where\n  a = 2") ("infixl 6 <->\n", "instance T (L I) where\n  a = 1\n", "") "a fixity of one operator; an instance by its head; a module" in
   let f = assertEq (writtenOf (items "f : A -> A\ng = 1\n-- so\nf x = x\ndata C = R\nuse C.*\n") "f", writtenOf (items "data C = R\nuse C.*\n") "C", writtenOf (items "g = 1\n") "f") ("f : A -> A\n-- so\nf x = x", "data C = R\nuse C.*", "") "all of it, wherever it is" in
   let g = assertEq (V.map setOut ["    f : A\n    f = 1", "f : A\n    f = 1", "f x =\n  x", "  1 + 2", "f = 1"]) ["f : A\nf = 1", "f : A\nf = 1", "f x =\n  x", "1 + 2", "f = 1"] "what all of it is set in by" in
+  let kept = ["f x = y + x\n  y = 2", "module M where\n  k : Int\n  k = 5\n  k + 1", "instance Sz Int where\n  k : Int\n  k = 2"] in
+  let h = assertEq (V.map setOut (V.pushFront kept "f A = 1\n    f B = 2")) (V.pushFront kept "f A = 1\nf B = 2") "equations of one name; never the definitions of a body" in
   assertEq (left "trait T (a : Type) where\n  size : a -> Int\n" "size = 1") "trait T (a : Type) where\n  size : a -> Int\n" "a method is its trait's"
