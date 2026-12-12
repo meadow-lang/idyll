@@ -17,6 +17,7 @@
 use Std.Collections.Vector as V
 use Std.String as S
 use Std.Maybe as M
+use Std.Char as Ch
 use Idyll.Items as I
 use Idyll.Items (Item, ItemKind)
 
@@ -24,9 +25,9 @@ use Idyll.Items (Item, ItemKind)
 @pub data Kind = Define | Fix | Predict
 
 -- How a prediction is answered: by a type, the same as this one (each
--- accepted where the other is wanted); or by one of these words, case and
--- spaces aside.
-@pub data Answer = Typed String | Said [String]
+-- accepted where the other is wanted); or by one of the first of these
+-- words, whatever is around it, and none of the second.
+@pub data Answer = Typed String | Said [String] [String]
 
 -- An exercise: what to do, a line each (wrapped as shown); what `:try`
 -- puts on the prompt for it ("" for nothing); the declaration asked for and
@@ -63,12 +64,18 @@ use Idyll.Items (Item, ItemKind)
 }
 
 -- Something a lesson uses, declared for it: its name, what it needs first,
--- and its source. No given is named as an exercise is, so that what the
--- course declares is never taken for a learner's answer.
+-- and its source, and how the lessons show it, where that is shorter. No
+-- given is named as an exercise is, so that what the course declares is never
+-- taken for a learner's answer.
+--
+-- The source binds each variable it uses. Left unbound, as the lessons have
+-- them, an `n` is bound for you, unless the program declares an `n`: then it
+-- is that one, and `Vec (S n) a` is a vector of one length.
 @pub record Given = {
   name : String,
   needs : [String],
-  source : String
+  source : String,
+  short : String
 }
 
 -- Each part of the course: its title, and the words `:learn` takes for it.
@@ -83,59 +90,130 @@ use Idyll.Items (Item, ItemKind)
 -- What the lessons use, each after what it needs.
 @pub def givens : [Given] =
   [
-    Given { name = "Nat", needs = [], source = "data Nat = Z | S Nat\nuse Nat.*" },
+    Given {
+      name = "Nat",
+      needs = [],
+      source = "data Nat = Z | S Nat\nuse Nat.*",
+      short = ""
+    },
     Given {
       name = "Vec",
       needs = ["Nat"],
-      source = "data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\nuse Vec.*"
+      source = "data Vec : Nat -> Type -> Type where\n  Nil : {a : Type} -> Vec Z a\n  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a\nuse Vec.*",
+      short = "data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\nuse Vec.*"
     },
-    Given { name = "plus", needs = ["Nat"], source = "plus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)" },
     Given {
-      name = "sumVec",
+      name = "plus",
+      needs = ["Nat"],
+      source = "plus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)",
+      short = ""
+    },
+    Given {
+      name = "listOf",
       needs = ["Vec"],
-      source = "sumVec : Vec n Int -> Int\nsumVec Nil = 0\nsumVec (Cons x xs) = x + sumVec xs"
+      source = "listOf : {n : Nat} -> {a : Type} -> Vec n a -> List a\nlistOf Nil = List.Nil\nlistOf (Cons x xs) = x :: listOf xs",
+      short = ""
     },
     Given {
       name = "Fin",
       needs = ["Nat"],
-      source = "data Fin : Nat -> Type where\n  FZ : Fin (S n)\n  FS : Fin n -> Fin (S n)\nuse Fin.*"
+      source = "data Fin : Nat -> Type where\n  FZ : {n : Nat} -> Fin (S n)\n  FS : {n : Nat} -> Fin n -> Fin (S n)\nuse Fin.*",
+      short = "data Fin : Nat -> Type where\n  FZ : Fin (S n)\n  FS : Fin n -> Fin (S n)\nuse Fin.*"
     },
     Given {
       name = "Eq",
       needs = [],
-      source = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*"
+      source = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*",
+      short = ""
     },
     Given {
       name = "cong",
       needs = ["Eq"],
-      source = "cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl"
+      source = "cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl",
+      short = "cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl"
     },
-    Given { name = "Void", needs = [], source = "data Void" },
-    Given { name = "zNotS", needs = ["Nat", "Eq", "Void"], source = "zNotS : {n : Nat} -> Eq Z (S n) -> Void\nzNotS p impossible" },
-    Given { name = "sNotZ", needs = ["Nat", "Eq", "Void"], source = "sNotZ : {n : Nat} -> Eq (S n) Z -> Void\nsNotZ p impossible" },
-    Given { name = "succInj", needs = ["Nat", "Eq"], source = "succInj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m\nsuccInj Refl = Refl" },
-    Given { name = "Dec", needs = ["Void"], source = "data Dec (p : Type) = Yes p | No (p -> Void)\nuse Dec.*" },
-    Given { name = "isYes", needs = ["Dec"], source = "isYes : {p : Type} -> Dec p -> Bool\nisYes (Yes x) = True\nisYes (No f) = False" },
+    Given {
+      name = "Void",
+      needs = [],
+      source = "data Void",
+      short = ""
+    },
+    Given {
+      name = "zNotS",
+      needs = ["Nat", "Eq", "Void"],
+      source = "zNotS : {n : Nat} -> Eq Z (S n) -> Void\nzNotS p impossible",
+      short = ""
+    },
+    Given {
+      name = "sNotZ",
+      needs = ["Nat", "Eq", "Void"],
+      source = "sNotZ : {n : Nat} -> Eq (S n) Z -> Void\nsNotZ p impossible",
+      short = ""
+    },
+    Given {
+      name = "succInj",
+      needs = ["Nat", "Eq"],
+      source = "succInj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m\nsuccInj Refl = Refl",
+      short = ""
+    },
+    Given {
+      name = "Dec",
+      needs = ["Void"],
+      source = "data Dec (p : Type) = Yes p | No (p -> Void)\nuse Dec.*",
+      short = ""
+    },
+    Given {
+      name = "isYes",
+      needs = ["Dec"],
+      source = "isYes : {p : Type} -> Dec p -> Bool\nisYes (Yes x) = True\nisYes (No f) = False",
+      short = ""
+    },
     Given {
       name = "Sigma",
       needs = [],
-      source = "data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\nuse Sigma.*"
+      source = "data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\nuse Sigma.*",
+      short = ""
     },
-    Given { name = "first", needs = ["Sigma"], source = "first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a\nfirst (Sigma x y) = x" },
+    Given {
+      name = "first",
+      needs = ["Sigma"],
+      source = "first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a\nfirst (Sigma x y) = x",
+      short = ""
+    },
     Given {
       name = "LTE",
       needs = ["Nat"],
-      source = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\nuse LTE.*"
+      source = "data LTE : Nat -> Nat -> Type where\n  LTEZero : {n : Nat} -> LTE Z n\n  LTESucc : {n m : Nat} -> LTE n m -> LTE (S n) (S m)\nuse LTE.*",
+      short = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\nuse LTE.*"
     },
-    Given { name = "lteDown", needs = ["LTE"], source = "lteDown : LTE (S m) (S n) -> LTE m n\nlteDown (LTESucc p) = p" },
-    Given { name = "Ty", needs = [], source = "data Ty = TInt | TBool\nuse Ty.*" },
-    Given { name = "Val", needs = ["Ty"], source = "Val : Ty -> Type\nVal TInt = Int\nVal TBool = Bool" },
+    Given {
+      name = "lteDown",
+      needs = ["LTE"],
+      source = "lteDown : {m n : Nat} -> LTE (S m) (S n) -> LTE m n\nlteDown (LTESucc p) = p",
+      short = ""
+    },
+    Given {
+      name = "Ty",
+      needs = [],
+      source = "data Ty = TInt | TBool\nuse Ty.*",
+      short = ""
+    },
+    Given {
+      name = "Val",
+      needs = ["Ty"],
+      source = "Val : Ty -> Type\nVal TInt = Int\nVal TBool = Bool",
+      short = ""
+    },
     Given {
       name = "Expr",
       needs = ["Ty"],
-      source = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*"
+      source = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : {t : Ty} -> Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*",
+      short = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*"
     }
   ]
+
+-- The variables the lessons' signatures use and leave unbound, or bind.
+@pub def lessonVariables : [String] = ["a", "b", "c", "f", "k", "m", "n", "p", "t", "x", "y"]
 
 @pub def lessons : [Lesson] =
   [
@@ -159,7 +237,11 @@ use Idyll.Items (Item, ItemKind)
           "And a function's result type can call it. In `(b : Bool) -> Pick b` the",
           "argument has a name, `b`, and the result type uses it: given `True` the",
           "result is an `Int`, given `False` a `String`. That is a dependent",
-          "function type, the heart of this course."
+          "function type, the heart of this course.",
+          "",
+          "The prompt answers with a type in full, as `pick : (b : [1] Bool) -> ..`.",
+          "The `[1]` or `[0..1]` in it says how often an argument is used, and",
+          "`(_ : Int) -> ..` is only `Int -> ..`. You can ignore both for now."
         ],
       example = ":t Int",
       exercise =
@@ -168,13 +250,15 @@ use Idyll.Items (Item, ItemKind)
           task =
             [
               "Define `Pick` as above, and `pick : (b : Bool) -> Pick b`, where",
-              "`pick True` is 42 and `pick False` is \"forty-two\"."
+              "`pick True` is 42 and `pick False` is \"forty-two\". In what `:try` gives",
+              "you, `?int` and `?string` are goals: places you have still to fill in,",
+              "which the prompt reminds you of with the type each one wants."
             ],
           start = "Pick : Bool -> Type\nPick True = Int\nPick False = String\npick : (b : Bool) -> Pick b\npick True = ?int\npick False = ?string",
           name = "pick",
           want = "(b : Bool) -> Pick b",
           tests = [("pick True", "42 : Int"), ("pick False", "\"forty-two\" : String")],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "Each equation of `pick` has its own result type: `Pick True` computes to `Int`, so `pick True = ..` wants an `Int`.",
@@ -261,8 +345,8 @@ use Idyll.Items (Item, ItemKind)
           start = "compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c\ncompose f g x = ?todo",
           name = "compose",
           want = "{a b c : Type} -> (b -> c) -> (a -> b) -> a -> c",
-          tests = [("compose (\\(n : Int) -> n + 1) (\\(n : Int) -> n * 2) 5", "11 : Int")],
-          answer = Answer.Said [],
+          tests = [("compose (\\(n : Int) -> n + 1) (\\(n : Int) -> n * 2) 5", "11 : Int"), ("compose (\\(b : Bool) -> if b then 1 else 2) (\\(n : Int) -> n < 3) 4", "2 : Int")],
+          answer = Answer.Said [] [],
           hints =
             [
               "`x` is an `a`. Which of the two functions takes an `a`?",
@@ -342,9 +426,9 @@ use Idyll.Items (Item, ItemKind)
           task = ["Define `tail : Vec (S n) a -> Vec n a`: all but the first element."],
           start = "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = ?rest",
           name = "tail",
-          want = "Vec (S n) a -> Vec n a",
+          want = "{n : Nat} -> {a : Type} -> Vec (S n) a -> Vec n a",
           tests = [("tail (Cons 1 (Cons 2 (Cons 3 Nil)))", "Cons 2 (Cons 3 Nil) : Vec (S (S Z)) Int")],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "One equation is enough: a `Vec (S n) a` is always a `Cons`.",
@@ -386,9 +470,13 @@ use Idyll.Items (Item, ItemKind)
             ],
           start = "append : Vec n a -> Vec m a -> Vec (plus m n) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)",
           name = "append",
-          want = "Vec n a -> Vec m a -> Vec (plus n m) a",
-          tests = [("append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))", "Cons 1 (Cons 2 (Cons 3 Nil)) : Vec (S (S (S Z))) Int")],
-          answer = Answer.Said [],
+          want = "{n m : Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (plus n m) a",
+          tests =
+            [
+              ("append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))", "Cons 1 (Cons 2 (Cons 3 Nil)) : Vec (S (S (S Z))) Int"),
+              ("append (Cons 1 (Cons 2 Nil)) (Cons 3 Nil)", "Cons 1 (Cons 2 (Cons 3 Nil)) : Vec (S (S (S Z))) Int")
+            ],
+          answer = Answer.Said [] [],
           hints =
             [
               "In the `Nil` equation `n` is `Z`. What does `plus m Z` compute to? Nothing: `plus` matches on its first argument, and `m` is not known.",
@@ -424,9 +512,9 @@ use Idyll.Items (Item, ItemKind)
           task = ["Define `replicate : (n : Nat) -> a -> Vec n a`, `n` copies of a value."],
           start = "replicate : (n : Nat) -> a -> Vec n a\nreplicate Z x = ?none\nreplicate (S k) x = ?more",
           name = "replicate",
-          want = "(n : Nat) -> a -> Vec n a",
+          want = "{a : Type} -> (n : Nat) -> a -> Vec n a",
           tests = [("replicate (S (S Z)) True", "Cons True (Cons True Nil) : Vec (S (S Z)) Bool"), ("replicate Z 7", "Nil : Vec Z Int")],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "`?none` wants a `Vec Z a`: only one constructor builds one.",
@@ -466,7 +554,7 @@ use Idyll.Items (Item, ItemKind)
           name = "",
           want = "",
           tests = [],
-          answer = Answer.Said ["2", "two"],
+          answer = Answer.Said ["2", "two"] ["not", "zero", "none", "one", "three", "four", "all"],
           hints = ["Which combinations would need `n` to be `Z` and `S k` at once?"],
           solution = "2",
           wrong = "4",
@@ -504,9 +592,14 @@ use Idyll.Items (Item, ItemKind)
             ],
           start = "index : Fin n -> Vec n a -> a\nindex FZ (Cons x xs) = ?here\nindex (FS i) (Cons x xs) = ?later",
           name = "index",
-          want = "Fin n -> Vec n a -> a",
-          tests = [("index (FS FZ) (Cons 10 (Cons 20 (Cons 30 Nil)))", "20 : Int"), ("index FZ (Cons 10 Nil)", "10 : Int")],
-          answer = Answer.Said [],
+          want = "{n : Nat} -> {a : Type} -> Fin n -> Vec n a -> a",
+          tests =
+            [
+              ("index (FS FZ) (Cons 10 (Cons 20 (Cons 30 Nil)))", "20 : Int"),
+              ("index FZ (Cons 10 (Cons 20 Nil))", "10 : Int"),
+              ("index (FS (FS FZ)) (Cons 10 (Cons 20 (Cons 30 (Cons 40 Nil))))", "30 : Int")
+            ],
+          answer = Answer.Said [] [],
           hints =
             [
               "Matching the index as `FZ` or `FS i` makes `n` some `S k`, so the vector is a `Cons`: no `Nil` case is needed.",
@@ -549,8 +642,8 @@ use Idyll.Items (Item, ItemKind)
           start = "len : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = n",
           name = "len",
           want = "{n : [] Nat} -> {a : Type} -> Vec n a -> Nat",
-          tests = [("len (Cons 1 (Cons 2 Nil))", "S (S Z) : Nat")],
-          answer = Answer.Said [],
+          tests = [("len (Cons 1 (Cons 2 Nil))", "S (S Z) : Nat"), ("len (Cons True Nil)", "S Z : Nat"), ("len (Cons 1 (Cons 2 (Cons 3 Nil)))", "S (S (S Z)) : Nat")],
+          answer = Answer.Said [] [],
           hints =
             [
               "The error says `n` has grade 0 but is used once: erased, it isn't there to give back.",
@@ -593,7 +686,7 @@ use Idyll.Items (Item, ItemKind)
           name = "",
           want = "",
           tests = [],
-          answer = Answer.Said ["yes", "y"],
+          answer = Answer.Said ["yes", "y", "yep", "yeah", "accepted", "true"] ["no", "n", "not", "isn", "never", "refused", "rejected", "false"],
           hints = ["Work out `plus (S Z) (S Z)` by the equations of `plus`, as the checker would."],
           solution = "yes",
           wrong = "no",
@@ -626,11 +719,12 @@ use Idyll.Items (Item, ItemKind)
           name = "sym",
           want = "{a : Type} -> {x y : a} -> Eq x y -> Eq y x",
           tests = [],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "`?flip` can't be `Refl` yet: nothing says `y` and `x` are the same.",
-              "Match the proof: `sym Refl = ..`. What does the goal become then?"
+              "Match the proof: `sym Refl = ..`. What does the goal become then?",
+              "Keep `{a : Type} -> {x y : a} ->` in front. With only `Eq x y -> Eq y x`, `x` and `y` are bound for you, but nothing says what type they have, and the checker answers that it could not infer `a`."
             ],
           solution = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym Refl = Refl",
           wrong = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym p = p",
@@ -665,7 +759,7 @@ use Idyll.Items (Item, ItemKind)
           name = "plusSucc",
           want = "(n m : Nat) -> Eq (plus n (S m)) (S (plus n m))",
           tests = [],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "For `Z`, both sides compute to `S m`.",
@@ -701,9 +795,9 @@ use Idyll.Items (Item, ItemKind)
           task = ["Define `castVec : Eq n m -> Vec n a -> Vec m a`."],
           start = "castVec : Eq n m -> Vec n a -> Vec m a\ncastVec p v = ?cast",
           name = "castVec",
-          want = "Eq n m -> Vec n a -> Vec m a",
-          tests = [("castVec Refl (Cons 1 Nil)", "Cons 1 Nil : Vec (S Z) Int")],
-          answer = Answer.Said [],
+          want = "{n m : Nat} -> {a : Type} -> Eq n m -> Vec n a -> Vec m a",
+          tests = [("castVec Refl (Cons 1 (Cons 2 Nil))", "Cons 1 (Cons 2 Nil) : Vec (S (S Z)) Int")],
+          answer = Answer.Said [] [],
           hints =
             [
               "`v` is a `Vec n a`, and a `Vec m a` is wanted: they differ until the proof is used.",
@@ -749,7 +843,7 @@ use Idyll.Items (Item, ItemKind)
           name = "plusOne",
           want = "(n : Nat) -> Eq (plus n (S Z)) (S n)",
           tests = [],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "`:by induction n` gives a goal for `Z` and one for `S n1`.",
@@ -790,9 +884,9 @@ use Idyll.Items (Item, ItemKind)
           task = ["Prove `zeroNotSucc : Eq Z (S n) -> Void`: zero is no successor."],
           start = "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p = ?never",
           name = "zeroNotSucc",
-          want = "Eq Z (S n) -> Void",
+          want = "{n : Nat} -> Eq Z (S n) -> Void",
           tests = [],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "There is no value to give back: no `Void` exists. So the argument can't exist either.",
@@ -807,7 +901,7 @@ use Idyll.Items (Item, ItemKind)
       id = "sigma",
       title = "Dependent pairs",
       part = 3,
-      uses = ["Nat", "Vec", "sumVec", "Sigma", "first"],
+      uses = ["Nat", "Vec", "listOf", "Sigma", "first"],
       text =
         [
           "How long is a vector after `filter`? That depends on its elements, so",
@@ -817,12 +911,16 @@ use Idyll.Items (Item, ItemKind)
           "  data Sigma : (a : Type) -> (a -> Type) -> Type where",
           "    Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b",
           "",
-          "The second part's type depends on the first part's value:",
-          "`Sigma Nat (\\k -> Vec k Int)` is a length `k` and a `Vec k Int`. Make one",
-          "with `Sigma k v`, take one apart by matching on `Sigma k v`, and",
-          "`first` gives the length. (`sumVec` adds up a `Vec n Int`.)"
+          "`Sigma` is the name of the type and of its one constructor. The second",
+          "part's type depends on the first part: `Sigma Nat (\\k -> Vec k Int)` is a",
+          "length `k` and a `Vec k Int`, and `Sigma (S Z) (Cons 7 Nil)` is one.",
+          "",
+          "`case e of` matches on a value in the middle of an expression: under it,",
+          "a line for each pattern, an arrow, and what to give. The example takes a",
+          "pair apart so. (`first` gives a pair's length, and `listOf` the elements",
+          "of a vector as a list.)"
         ],
-      example = "",
+      example = "case (Sigma (S Z) (Cons 7 Nil) : Sigma Nat (\\k -> Vec k Int)) of\n  Sigma k v -> listOf v",
       exercise =
         Exercise {
           kind = Kind.Define,
@@ -833,15 +931,15 @@ use Idyll.Items (Item, ItemKind)
             ],
           start = "filter : (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)\nfilter p Nil = ?empty\nfilter p (Cons x xs) = ?more",
           name = "filter",
-          want = "(a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)",
+          want = "{n : Nat} -> {a : Type} -> (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)",
           tests =
             [
               ("first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "S (S Z) : Nat"),
               ("first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "Z : Nat"),
-              ("case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> sumVec v", "5 : Int"),
-              ("case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> sumVec v", "3 : Int")
+              ("case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> listOf v", "2 :: 3 :: Nil : List Int"),
+              ("case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> listOf v", "1 :: 2 :: Nil : List Int")
             ],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "`filter p Nil` keeps nothing: the length `Z`, and `Nil`.",
@@ -880,8 +978,8 @@ use Idyll.Items (Item, ItemKind)
           start = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = ?same\ndecEq Z (S m) = ?zs\ndecEq (S n) Z = ?sz\ndecEq (S n) (S m) = ?ss",
           name = "decEq",
           want = "(n m : Nat) -> Dec (Eq n m)",
-          tests = [("isYes (decEq (S Z) (S Z))", "True : Bool"), ("isYes (decEq (S Z) (S (S Z)))", "False : Bool")],
-          answer = Answer.Said [],
+          tests = [("isYes (decEq (S Z) (S Z))", "True : Bool"), ("isYes (decEq (S Z) (S (S Z)))", "False : Bool"), ("isYes (decEq (S (S Z)) Z)", "False : Bool")],
+          answer = Answer.Said [] [],
           hints =
             [
               "`?same` is `Yes Refl`; `?zs` is `No zNotS`, and `?sz` is `No sNotZ`.",
@@ -927,8 +1025,14 @@ use Idyll.Items (Item, ItemKind)
           start = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = ?done\nminus (S n) (S m) p = ?step\nminus Z (S m) p impossible",
           name = "minus",
           want = "(n m : Nat) -> (p : [0] LTE m n) -> Nat",
-          tests = [("minus (S (S (S Z))) (S Z) (LTESucc LTEZero)", "S (S Z) : Nat")],
-          answer = Answer.Said [],
+          tests =
+            [
+              ("minus (S (S (S Z))) (S Z) (LTESucc LTEZero)", "S (S Z) : Nat"),
+              ("minus (S (S (S Z))) (S (S Z)) (LTESucc (LTESucc LTEZero))", "S Z : Nat"),
+              ("minus (S (S Z)) Z LTEZero", "S (S Z) : Nat"),
+              ("minus (S (S Z)) (S (S Z)) (LTESucc (LTESucc LTEZero))", "Z : Nat")
+            ],
+          answer = Answer.Said [] [],
           hints =
             [
               "Taking away `Z` leaves `n`. (`minus Z (S m) p` can't happen: `LTE (S m) Z` is empty.)",
@@ -968,16 +1072,19 @@ use Idyll.Items (Item, ItemKind)
           task = ["Define `eval : Expr t -> Val t`."],
           start = "eval : Expr t -> Val t\neval (Num n) = ?num\neval (Truth b) = ?truth\neval (Add x y) = ?add\neval (Less x y) = ?less\neval (If c x y) = ?if",
           name = "eval",
-          want = "Expr t -> Val t",
+          want = "{t : Ty} -> Expr t -> Val t",
           tests =
             [
               ("eval (If (Less (Num 1) (Num 2)) (Add (Num 40) (Num 2)) (Num 0))", "42 : Int"),
               ("eval (If (Less (Num 3) (Num 2)) (Num 1) (Num 2))", "2 : Int"),
               ("eval (Less (Num 3) (Num 2))", "False : Bool"),
               ("eval (Less (Num 1) (Num 2))", "True : Bool"),
+              ("eval (Less (Num 2) (Num 2))", "False : Bool"),
+              ("eval (Add (Num 1) (Add (Num 2) (Num 4)))", "7 : Int"),
+              ("eval (Truth False)", "False : Bool"),
               ("eval (If (Truth True) (Truth False) (Truth True))", "False : Bool")
             ],
-          answer = Answer.Said [],
+          answer = Answer.Said [] [],
           hints =
             [
               "In the `Num n` equation `t` is `TInt`, so `Val t` is `Int`: `n` itself.",
@@ -990,29 +1097,72 @@ use Idyll.Items (Item, ItemKind)
     }
   ]
 
--- `text` as lines of at most `width` columns, broken at spaces.
+-- How many columns a text takes on a terminal: two for each wide character,
+-- as Chinese and Japanese have.
+@pub fun columns (text : String) : Int =
+  let wide = \c ->
+    let n = Ch.code c in
+    (n >= 4352 and n <= 4447) or (n >= 11904 and n <= 42191) or (n >= 44032 and n <= 55203) or (n >= 63744 and n <= 64255) or (n >= 65040 and n <= 65135)
+      or (n >= 65280 and n <= 65376) or (n >= 127744 and n <= 129791) or n >= 131072
+  in
+  V.foldl (\acc c -> acc + (if wide c then 2 else 1)) 0 (S.chars text)
+
+-- `text` as lines of at most `width` columns, broken at spaces, and a word
+-- wider than that where it must be.
 @pub fun wrapped (text : String) (width : Int) : [String] =
-  let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " text) in
+  let words = V.concatMap (\w -> if S.isEmpty w then [] else if columns w > width then broken w width else [w]) (S.split " " text) in
   let (lines, line) =
     V.foldl
       (\acc w ->
         match acc with
         | (done, now) ->
             if S.isEmpty now then (done, w)
-            else if S.charLength now + 1 + S.charLength w > width then (V.pushBack done now, w)
+            else if columns now + 1 + columns w > width then (V.pushBack done now, w)
             else (done, now ++ " " ++ w))
       ([], "")
       words
   in
   if S.isEmpty line then lines else V.pushBack lines line
 
--- An answer as it is compared with a word: its spaces and case aside, and
--- a full stop at its end.
-@pub fun plainAnswer (text : String) : String = withoutStop (spaced text)
+fun broken (word : String) (width : Int) : [String] =
+  let (done, now) =
+    V.foldl
+      (\acc c ->
+        match acc with
+        | (pieces, piece) -> (let more = piece ++ Ch.toString c in if columns more > width then (V.pushBack pieces piece, Ch.toString c) else (pieces, more)))
+      ([], "")
+      (S.chars word)
+  in
+  V.pushBack done now
 
-fun withoutStop (text : String) : String = if S.endsWith "." text then S.slice text 0 (S.byteLength text - 1) else text
+-- A text someone typed or a program gave, to be said again: without what
+-- would move or colour a terminal, and no longer than `most` columns.
+@pub fun sayable (text : String) (most : Int) : String =
+  let plain = S.fromChars (V.map (\c -> if Ch.code c < 32 or Ch.code c == 127 then '?' else c) (S.chars text)) in
+  if columns plain <= most then plain else V.getOr "" (broken plain (most - 2)) 0 ++ ".."
 
-fun spaced (text : String) : String = S.join " " (V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.toLower (S.trim text))))
+-- Whether `text` answers a question with one of `accepted`, whatever is
+-- around it ("2 equations", "(2)", "N=2", "yes!"), and with no other answer:
+-- none of `against`, nor another number.
+@pub fun answersWith (accepted : [String]) (against : [String]) (text : String) : Bool =
+  let plain = S.fromChars (V.map (\c -> if Ch.isAlphaNum c then c else ' ') (S.chars (S.toLower text))) in
+  let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " plain) in
+  let wrong = \w -> V.elem w against or (M.isSome (S.toInt w) and not (V.elem w accepted)) in
+  V.any (\w -> V.elem w accepted) words and not (V.any wrong words)
+
+-- A type someone answered with, without what may be around it: quotes or
+-- backticks, "it is", a full stop; and `type 1` for `Type 1`.
+@pub fun answeredType (text : String) : String =
+  let t = S.trim text in
+  let n = S.byteLength t in
+  let around = V.any (\q -> n > 2 and S.startsWith q t and S.endsWith q t) ["`", "\"", "'"] in
+  let begins = V.find (\w -> S.startsWith w (S.toLower t)) ["it is ", "it's ", "the type is ", "its type is ", ": "] in
+  if around then answeredType (S.slice t 1 (n - 1))
+  else if n > 1 and V.any (\e -> S.endsWith e t) [".", "!", ",", ";"] then answeredType (S.slice t 0 (n - 1))
+  else
+    match begins with
+    | Just w -> answeredType (S.drop t (S.byteLength w))
+    | None -> if t == "type" or S.startsWith "type " t then "T" ++ S.drop t 1 else t
 
 -- The lessons a part has, by index.
 @pub fun lessonsOf (part : Int) : [Int] =
@@ -1039,14 +1189,22 @@ fun distinctNames (xs : [String]) : [String] = V.foldl (\acc x -> if V.elem x ac
 @pub fun had (there : [Item]) (g : Given) : Had =
   let own = M.unwrapOr [] (I.itemsIn g.source) in
   let theirs = I.saidOfName there g.name in
+  -- (as the lessons show it, it is the same unless one of its variables is
+  -- something the session declares)
+  let same = theirs == I.saidOfName own g.name or (isGiven g theirs and not (V.any (\x -> V.elem x lessonVariables and V.elem x (I.wordsOf g.short)) (I.definedIn there))) in
   if V.isEmpty theirs then Had.Nothing
-  else if theirs != I.saidOfName own g.name then Had.Other
+  else if not same then Had.Other
   else
     let uses = \items -> V.filter (\(it : Item) -> it.kind == ItemKind.Use) items in
     let have = V.map (\(it : Item) -> I.wordsOf it.source) (uses there) in
     match V.filter (\(it : Item) -> not (V.elem (I.wordsOf it.source) have)) (uses own) with
     | [] -> Had.Same
     | missing -> Had.Part (S.trimEnd (I.sourceOf missing))
+
+-- Whether `words`, what is said of a given's name, is the given, in full or
+-- as the lessons show it.
+@pub fun isGiven (g : Given) (words : [String]) : Bool =
+  V.any (\text -> not (S.isEmpty text) and I.saidOfName (M.unwrapOr [] (I.itemsIn text)) g.name == words) [g.source, g.short]
 
 -- The declarations of a text, in order, each its name and its source: a
 -- definition's signature and equations together, and a type's with its

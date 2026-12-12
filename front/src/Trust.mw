@@ -15,6 +15,7 @@
 -- not a use of it.
 
 use Idyll.Check (Checked)
+use Idyll.Rename
 use Idyll.Interface (Compiled, TopLet, RecDef, owns)
 use Idyll.Link (zonk)
 use Strata.Core (Core, CaseAlt, OpClause, Note)
@@ -22,6 +23,7 @@ use Strata.Core as C
 use Strata.Ctx (Binder, Entry)
 use Strata.Tc (Meta)
 use Strata.Eval (quote)
+use Lingua.Lang (metaStart, metaEnd)
 use Std.St (getRef)
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -36,12 +38,8 @@ use Std.Maybe as M
   goals : [String],
   natives : [(Int, String, Int)],
   vouched : [(Int, String, Bool)],
-  -- the names of those that are the program's own, not the prelude's or a
-  -- package's
-  own : [String],
-  -- the program's definitions that reach a goal, `root` among them or not: a
-  -- program with one that is a value stops before it begins
-  unfinished : [String]
+  -- those that are the program's own, not the prelude's or a package's
+  own : [Int]
 }
 
 -- A definition's code, closed: the top-level definitions it mentions are
@@ -89,30 +87,27 @@ record Code = {
       | None -> mine u within
   in
   let found = walk code natives [(root, 0)] Hm.empty in
-  let unfinished =
-    if V.isEmpty (getRef tc.goals) then []
-    else
-      let own = V.filter (\u -> u >= first) (V.append c.toplevel (V.concatMap (\d -> match d with | (u, _, _) -> if V.elem u localRecs then [] else [u]) recs)) in
-      let every = walk code natives (V.map (\u -> (u, 0)) own) found in
-      let open = \u -> match Hm.lookup u every with | Just (_, _, gs) -> not (V.isEmpty gs) | None -> False in
-      V.concatMap (\u -> if V.any open (after every [u] []) then [M.unwrapOr "" (M.map (\e -> match e with | (name, _, _) -> name) (Hm.lookup u every))] else []) own
-  in
+  -- (a goal in a type is one to fill, too: the types of the program's own
+  -- definitions that are reached are gone through for goals, though a proof
+  -- rests on nothing for being about it)
+  let declared = getRef tc.declared in
+  let typesOf = \u -> V.concatMap (\d -> match d with | (x, _, ty) -> if x == u then fst (mentioned (C.zonked ty solutions) ([], [])) else []) declared in
+  let typed = V.concatMap (\kv -> if fst kv >= first then V.map (\u -> (u, 0)) (typesOf (fst kv)) else []) (Hm.toVec found) in
+  let withTypes = if V.isEmpty (getRef tc.goals) then found else walk code natives typed found in
   let names = Hm.toVec found in
   -- (an instance's type is its trait, applied: after what it takes itself)
   let traits = V.append (getRef tc.traits) (V.concatMap (\(p : Compiled) -> p.traits) deps) in
-  let declared = getRef tc.declared in
   let rec headOf t = (match t with | Core.Pi _ _ _ _ _ cod -> headOf cod | Core.App f _ -> headOf f | Core.Opaque u _ -> u | _ -> 0 - 1) in
   let instance = \u -> match V.find (\d -> match d with | (x, _, _) -> x == u) declared with | Just (_, _, ty) -> V.elem (headOf ty) traits | None -> False in
   Reached {
-    goals = distinct (V.concatMap (\n -> match snd n with | (_, _, gs) -> gs) names),
+    goals = distinct (V.concatMap (\n -> match snd n with | (_, _, gs) -> gs) (Hm.toVec withTypes)),
     natives = V.concatMap (\n -> M.unwrapOr [] (M.map (\i -> match i with | (name, erased) -> [(fst n, name, erased)]) (Hm.lookup (fst n) natives))) names,
     vouched =
       V.concatMap
         (\n -> match n with
           | (u, (name, edges, _)) -> if V.elem u vouchedFor and V.elem u (after found edges []) then [(u, name, instance u)] else [])
         names,
-    own = V.concatMap (\n -> if fst n >= first then [M.unwrapOr (match snd n with | (name, _, _) -> name) (M.map fst (Hm.lookup (fst n) natives))] else []) names,
-    unfinished
+    own = V.filter (\u -> u >= first) (V.map fst names)
   }
 
 -- A compiled package's definition. Its code's variables are the prelude's
@@ -197,5 +192,21 @@ fun mentioned (c : Core) (sofar : ([Int], [String])) : ([Int], [String]) =
   | Core.Quote a -> mentioned a sofar
   | Core.Splice a -> mentioned a sofar
   | _ -> sofar
+
+-- The names in `spans` of the program's text that are spelled as one of
+-- `variables` and yet stand for a top-level definition of its own: a
+-- signature that says `Vec n a`, meaning any `n`, in a program that declares
+-- an `n`, is about that one.
+@pub fun capturedIn (m : Renamed) (spans : [(Int, Int)]) (variables : [String]) : [String] =
+  let h = hirArena m.hir in
+  let binds = \g -> match (h, g) with | HirGroupNonRec b -> [b] | HirGroupRec bs -> bs in
+  let top = V.concatMap (\g -> V.map (\b -> V.getOr (0 - 1) (hirIdentUniques h (hirBindName h b)) 0) (binds g)) (hirModuleGroups h (hirRoot m.hir)) in
+  distinct
+    (V.concatMap
+      (\o -> match o with
+        | (us, text, place) ->
+            let inside = V.any (\s -> metaStart place >= fst s and metaEnd place <= snd s) spans in
+            if inside and V.elem text variables and V.any (\u -> u >= m.first and V.elem u top) us then [text] else [])
+      (programNamed m))
 
 fun distinct (xs : [String]) : [String] = V.foldl (\acc x -> if V.elem x acc then acc else V.pushBack acc x) [] xs

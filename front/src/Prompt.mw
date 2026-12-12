@@ -22,9 +22,9 @@ use Lingua.Lang (Meta)
 use Idyll.Session
 use Idyll.Driver (meadowExe, idyllHome)
 use Idyll.Tour (Step, steps, sections)
-use Idyll.Course (Lesson, Exercise, Kind, Answer, Given, lessons, parts, givens, wrapped, plainAnswer, lessonsOf, givensFor, Had, had, declarationsOf, declaredBy)
-use Idyll.Items (Item, itemsIn, definedIn, saidOfName, sourceOf, replacedBy)
-use Idyll.Trust (Reached, reachedBy)
+use Idyll.Course (Lesson, Exercise, Kind, Answer, Given, lessons, parts, givens, wrapped, sayable, answersWith, answeredType, columns, isGiven, lessonVariables, lessonsOf, givensFor, Had, had, declarationsOf, declaredBy)
+use Idyll.Items (Item, ItemKind, itemsIn, definedIn, saidOfName, sourceOf, replacedBy, writtenOf, setOut)
+use Idyll.Trust (Reached, reachedBy, capturedIn)
 use Idyll.Paint (paint, Names, namesIn, codeShown, pageShown, wordsShown, boxed, barred, ruled)
 use Idyll.Messages (diagnosticsIn, shiftedBack)
 use Idyll.Find as Find
@@ -89,7 +89,36 @@ fun entered db file = enteredWith False db file
 -- it is. What a program printed is never coloured. While a lesson of the
 -- course is open, an entry that declares what its exercise asks for is
 -- checked as `:check` checks it (`enteredInCourse`).
-fun enteredShown db file = enteredInCourse (colourOn ()) db file
+--
+-- A command typed as the last line of a definition still open enters the
+-- definition, and then is run.
+fun enteredShown db file =
+  let on = colourOn () in
+  match commandAtEnd (answered "" (\() -> sessionSource db file)) with
+  | None -> enteredInCourse on db file
+  | Just (entry, name, rest) ->
+      let u = setSessionSource db file entry in
+      let first = enteredInCourse on db file in
+      let after = \text -> if S.isEmpty first then text else first ++ "\n" ++ text in
+      match V.find (\c -> match c with | (n, _, _, _) -> n == name) promptCommands with
+      | Just (_, _, _, act) if not (V.elem name ["try", "edit", "ir", "q"]) ->
+          (match act db rest with
+           | Reply.Said text -> after text
+           | _ -> first)
+      | _ -> after (wordsColoured on "(that is entered; now type `:${name}` again, on a line of its own)")
+
+-- A definition with a command the prompt has as its last line: the
+-- definition, the command's name, and the rest of its line.
+fun commandAtEnd (text : String) : Maybe (String, String, String) =
+  let lines = S.split "\n" (S.trimEnd text) in
+  let n = V.len lines in
+  let last = S.trim (V.getOr "" lines (n - 1)) in
+  let words = S.split " " (S.drop last 1) in
+  let name = V.getOr "" words 0 in
+  let before = S.join "\n" (V.take lines (n - 1)) in
+  let known = V.elem name (V.append ["quit", "theme"] (V.map (\c -> match c with | (x, _, _, _) -> x) promptCommands)) in
+  if n > 1 and S.startsWith ":" last and known and not (S.isEmpty (S.trim before)) and not (S.startsWith ":" (S.trimStart before)) then Just (before, name, S.join " " (V.drop words 1))
+  else None
 
 fun enteredWith (on : Bool) db file = if answered False (\() -> sessionTiming db 0) then timed1 (\() -> enteredNow on db file) else enteredNow on db file
 
@@ -172,7 +201,7 @@ fun onCek m deps (ty : String) =
 fun onGlade (program : String) prelude std (ty : String) =
   if M.isSome (getEnv "IDYLL_REPL_CEK") then None
   else
-    let cut = cutIn program prelude std in
+    let cut = cutToRun program prelude std in
     if S.startsWith "(" cut then None
     else
       let file = Path.join (M.unwrapOr "." (M.orElse (getEnv "TMP") (getEnv "TMPDIR"))) "idyll-repl-${show (currentPid ())}.cut" in
@@ -231,7 +260,9 @@ fun drawnIn (on : Bool) (program : String) (earlier : Int) (ds : [Diagnostic]) :
 -- otherwise exactly as `renderAll` does. In colour, the span a diagnostic is
 -- about is red (yellow for a warning), every other label yellow, and the
 -- headline and frame are Nettle's.
-fun drawnAs (on : Bool) (path : String) (text : String) (ds : [Diagnostic]) : String =
+fun drawnAs (on : Bool) (path : String) (text : String) (given : [Diagnostic]) : String =
+  -- (the parser, finding its way again, can say the same thing many times)
+  let ds = V.foldl (\acc d -> if V.elem d acc then acc else V.pushBack acc d) [] given in
   if not on then renderAll path text ds
   else S.join "" (V.map (\d -> render (reportOf path d) (NS.namedSource path (NS.source text))) ds)
 
@@ -262,11 +293,13 @@ fun treeIn db file = answered (fst (parseIdyll "")) (\() -> fst (sessionParsed d
 fun errorsIn db file =
   answered [] (\() ->
     let text = sessionSource db file in
-    if wantsMore text (not (V.isEmpty (snd (sessionParsed db file)))) or (courseAt db >= 0 and startsAnswer text) then [S.byteLength text] else [])
+    if M.isSome (commandAtEnd text) then []
+    else if wantsMore text (not (V.isEmpty (snd (sessionParsed db file)))) or (courseAt db >= 0 and startsAnswer text) then [S.byteLength text]
+    else [])
 
 -- Whether an entry is one line that declares something.
 fun startsAnswer (text : String) : Bool =
-  not (S.contains "\n" text) and not (S.startsWith ":" (S.trimStart text)) and not (V.isEmpty (declaredBy text))
+  not (S.contains "\n" text) and not (S.startsWith ":" (S.trimStart text)) and not (V.isEmpty (declaredBy (setOut text)))
 
 -- Whether the entry being typed takes another line rather than being
 -- entered, as the Rust REPL decides (`needs_continuation`): an entry of
@@ -581,7 +614,7 @@ fun tourCommand db rest =
         if n >= 1 and n <= V.len steps then shownStep db (n - 1) else noSuchStep what
     | _ -> noSuchStep what
 
-fun noSuchStep (what : String) = told "(there is no step or section called ${what})\n${tourContents ()}"
+fun noSuchStep (what : String) = told "(there is no step or section called ${sayable what 40})\n${tourContents ()}"
 
 -- `:next`: the course's next lesson, if a lesson is open, or the first not
 -- done, if `:learn` has just listed them; else the tour's next step (the
@@ -721,7 +754,7 @@ fun shownStep db (at : Int) =
 -- session is no matter, unless the definition uses it.
 
 def notLearning : Learning =
-  Learning { at = 0 - 1, hints = 0, tried = 0, shown = False, done = [], file = "", read = False, given = [], last = 0 - 1, listed = False, attempt = "" }
+  Learning { at = 0 - 1, hints = 0, tried = 0, shown = False, done = [], file = "", read = False, given = [], last = 0 - 1, listed = False, attempt = "", editing = False }
 
 -- Where the course is, as it is: nothing read.
 fun courseState db = answered notLearning (\() -> sessionLearning db 0)
@@ -830,8 +863,8 @@ fun learnCommand db rest =
          | None -> told "(that part has no lessons yet)")
     | (_, Just at, _) -> openedLesson db at
     | (_, _, Just n) ->
-        if n >= 1 and n <= V.len lessons then openedLesson db (n - 1) else told "(there is no lesson ${what})\n${courseContents db}"
-    | _ -> told "(there is no lesson or part called ${what})\n${courseContents db}"
+        if n >= 1 and n <= V.len lessons then openedLesson db (n - 1) else told "(there is no lesson ${sayable what 40})\n${courseContents db}"
+    | _ -> told "(there is no lesson or part called ${sayable what 40})\n${courseContents db}"
 
 -- The first lesson not done, or the first.
 fun firstNotDone (done : [String]) : Int =
@@ -1086,40 +1119,43 @@ fun solutionCommand db rest =
       let why = V.concatMap (\line -> wrapped line 76) ex.why in
       match ex.kind with
       | Kind.Predict ->
-          let answer = match ex.answer with | Answer.Typed t -> t | Answer.Said words -> V.getOr "" words 0 in
+          let answer = match ex.answer with | Answer.Typed t -> t | Answer.Said words _ -> V.getOr "" words 0 in
           (let on = colourOn () in Reply.Said (barred on "36" (wordsColoured on (S.join "\n" (V.concat [["The answer: `${answer}`"], why])))))
       | _ ->
           (let on = colourOn () in Reply.Said (barred on "36" (pageIn on (S.join "\n" (V.concat [V.map (\line -> "    ${line}") (S.split "\n" ex.solution), [""], why, ["(:try puts it on the prompt.)"]])))))
 
 -- The learner's last answer, kept for `:edit`.
 fun attempted db (answer : String) =
-  let l = learningIn db in
+  let l = courseState db in
   setSessionLearning db 0 { l | attempt = answer }
 
+-- What the session has of the learner's `name`, all of it, wherever it was
+-- entered; nothing, if it is the lesson's.
+fun writtenBy db (name : String) =
+  let text = if V.elem name (courseState db).given then "" else writtenOf (M.unwrapOr [] (itemsIn (earlierIn db))) name in
+  if S.isEmpty text then None else Just text
+
 -- `:edit`: the last answer back on the prompt, to be put right and entered
--- again, whether it was refused, not what was asked, or fine;
--- `:edit NAME`, the learner's declaration of that name. With no lesson
--- open, the last entry.
+-- again, whether it was refused, not what was asked, or fine; with no answer
+-- yet, or no lesson open, the last entry. `:edit NAME`, the learner's
+-- declaration of that name. What is entered after it replaces what it
+-- declares, a lesson open or not.
 fun editCommand db rest =
   let name = S.trim rest in
   let l = courseState db in
-  let mine = \n -> if V.elem n l.given then None else M.map (\d -> S.trimEnd (snd d)) (V.find (\d -> fst d == n) (declarationsOf (earlierIn db))) in
-  let last = answered ("", "") (\() -> sessionLast db 0) in
-  match lessonOpen db with
-  | None ->
-      if S.isEmpty (snd last) then told "(nothing has been entered yet)"
-      else if not (S.isEmpty name) then told "(:edit NAME is for a lesson's answers; :edit alone puts your last entry back)"
-      else Reply.Edit (snd last)
-  | Just (lesson : Lesson) ->
-      if not (S.isEmpty name) then
-        (match mine name with
-         | Just source -> Reply.Edit source
-         | None -> told "(you have declared no `${name}`)")
-      else if not (S.isEmpty l.attempt) then Reply.Edit l.attempt
-      else
-        match mine lesson.exercise.name with
-        | Just source -> Reply.Edit source
-        | None -> told "(you have not answered yet: :try puts a start on the prompt)"
+  let last = snd (answered ("", "") (\() -> sessionLast db 0)) in
+  let edited = \text -> (let u = setSessionLearning db 0 { l | editing = True } in Reply.Edit text) in
+  if not (S.isEmpty name) then
+    (match writtenBy db name with
+     | Just source -> edited source
+     | None -> told "(you have declared no `${sayable name 40}`)")
+  else
+    let answer = M.map (\(lesson : Lesson) -> if S.isEmpty l.attempt then writtenBy db lesson.exercise.name else Just l.attempt) (lessonOpen db) in
+    match (answer, S.isEmpty last) with
+    | (Just (Just text), _) -> edited text
+    | (_, False) -> edited last
+    | (Just _, True) -> told "(you have not answered yet: :try puts a start on the prompt)"
+    | (None, True) -> told "(nothing has been entered yet)"
 
 -- `:check`: the exercise checked against what has been declared.
 fun checkCommand db rest =
@@ -1135,11 +1171,16 @@ fun verdictOn (on : Bool) db (lesson : Lesson) =
   match exerciseChecked db lesson with
   | Ok () ->
       let note = markedDone db lesson in
-      barred on "32" (pageIn on "${paint on "1;32" "✓"} That's it: `${lesson.exercise.name}` is what was asked for. :next goes on.${note}")
-  | Err why ->
-      -- (what is said wrapped; a line set in, code or the checker's words,
-      -- as it is)
-      barred on "33" (pageIn on (S.join "\n" (V.concatMap (\line -> if S.startsWith " " line then [line] else wrapped line 76) (S.split "\n" ("${paint on "1;33" "✗"} Not yet: ${why}\n:edit puts your answer back on the prompt; :hint helps.")))))
+      verdictShown on True "That's it: `${lesson.exercise.name}` is what was asked for. :next goes on.${note}"
+  | Err why -> verdictShown on False "Not yet: ${why}\n:edit puts your answer back on the prompt; :hint helps."
+
+-- A verdict, a mark before it and a bar down its side. Its lines are wrapped
+-- as they are to be read, before any colour is put in them; one that is set
+-- in, code or the checker's words, is as it is.
+fun verdictShown (on : Bool) (good : Bool) (text : String) : String =
+  let (mark, code) = if good then ("✓", "32") else ("✗", "33") in
+  let plain = S.join "\n" (V.concatMap (\line -> if S.startsWith " " line then [line] else wrapped line 76) (S.split "\n" "${mark} ${text}")) in
+  barred on code (paint on "1;${code}" mark ++ S.drop (pageIn on plain) (S.byteLength mark))
 
 -- Whether an exercise asks for a proof, whose type is all there is to it: no
 -- test can run one. (`castVec` and `decEq`, which tests run, take and give
@@ -1162,8 +1203,10 @@ fun exerciseChecked db (lesson : Lesson) =
     Err "your ${listed other} ${if V.len other == 1 then "is" else "are"} not the lesson's, which `${ex.name}` is about. :reset forgets your declarations; then :learn ${show (indexOf lesson + 1)} again."
   else
     let hidden = hiddenName session in
-    match restsOn db (session ++ "\n${hidden} : ${ex.want}\n${hidden} = ${inFull ex.name}\n") ex.name with
-    | Err why -> Err (wrappedWhy ex.name "`${ex.name}` is not of the type asked for,\n    ${ex.name} : ${ex.want}" (S.join ex.name (S.split hidden why)))
+    match restsOn db (session ++ "\n${hidden} : ${ex.want}\n${hidden} = ${inFull ex.name}\n") hidden with
+    | Err why ->
+        let note = M.unwrapOr "" (M.map (\n -> "\n" ++ n) (capturedNote db session ex.name)) in
+        Err (wrappedWhy "`${ex.name}` is not of the type asked for,\n    ${signatureOf ex}" (S.join ex.name (S.split (inFull ex.name) (S.join ex.name (S.split hidden why)))) ++ note)
     | Ok (r : Reached) ->
         if not (V.isEmpty r.goals) then
           (let goals = V.map (\g -> "?" ++ g) r.goals in
@@ -1172,15 +1215,47 @@ fun exerciseChecked db (lesson : Lesson) =
           match distrusted ex r with
           | Just why -> Err why
           | None ->
-              -- (without what has a goal left in it, which the exercise
-              -- does not use: run, it would stop the tests)
-              let left = V.filter (\(it : Item) -> not (V.any (\n -> V.elem n r.unfinished) it.names)) (M.unwrapOr [] (itemsIn session)) in
-              match failedTest db (if V.isEmpty r.unfinished then session else sourceOf left) ex.name ex.tests 0 with
-              | Just (expression, said, wanted) -> Err "`${ex.name}` has the type asked for, but\n    ${expression}\n  says  `${said}`\n  where `${wanted}`  was wanted."
+              match failedTest db session ex.name ex.tests 0 with
+              | Just (expression, gave, wanted) ->
+                  let code = S.join "\n" (V.map (\line -> "    " ++ line) (wrapped expression 70)) in
+                  Err "`${ex.name}` has the type asked for, but\n${code}\n  says  `${sayable gave 60}`\n  where `${wanted}`  was wanted."
               | None -> Ok ()
 
+-- The signature an exercise asks for, as its solution has it.
+fun signatureOf (ex : Exercise) : String =
+  M.unwrapOr "${ex.name} : ${ex.want}" (V.find (\line -> S.startsWith "${ex.name} : " line) (S.split "\n" ex.solution))
+
+-- What to say of a signature of `name`'s in `program` that means, by what
+-- the lessons use as a variable, something the learner has declared.
+fun capturedNote db (program : String) (name : String) =
+  let items = M.unwrapOr [] (itemsIn program) in
+  let (spans, _) =
+    V.foldl
+      (\acc (it : Item) ->
+        match acc with
+        | (found, at) ->
+            let end = at + S.byteLength it.source in
+            (if it.kind == ItemKind.Signature and V.elem name it.names then V.pushBack found (at, end) else found, end))
+      ([], 0)
+      items
+  in
+  if V.isEmpty spans or not (V.any (\x -> V.elem x lessonVariables) (definedIn items)) then None
+  else
+    match preparedProgram program (preludeIn db) (\u -> stdIn db) with
+    | Err _ -> None
+    | Ok (m, _, _) ->
+        match capturedIn m spans lessonVariables with
+        | [] -> None
+        | taken ->
+            let first = V.getOr "" taken 0 in
+            let one = V.len taken == 1 in
+            let names = listed (V.map (\x -> "`${x}`") taken) in
+            Just "In your signature ${names} ${if one then "is what you have declared by that name, not a variable" else "are what you have declared by those names, not variables"}. Bind ${if one then "it" else "them"} there, as in `{${first} : ${if V.elem first ["a", "b", "c"] then "Type" else if first == "t" then "Ty" else "Nat"}} -> ..`, or :reset and start without ${if one then "it" else "them"}."
+
 -- What the definition `name` of `program` rests on (`Trust.reachedBy`), or
--- the first thing the checker says is wrong.
+-- the first thing the checker says is wrong: `name` is the check's own,
+-- `check'`, whose body is the exercise's definition in full, since a module in
+-- the session may have something of the same name.
 fun restsOn db (program : String) (name : String) =
   match preparedProgram program (preludeIn db) (\u -> stdIn db) with
   | Err ds -> Err (saidFirst ds)
@@ -1192,6 +1267,7 @@ fun restsOn db (program : String) (name : String) =
           let wrong = V.filter isError (diagnosticsIn c.tc m.linearBody) in
           if not (V.isEmpty wrong) then Err (saidFirst wrong)
           else
+            -- (`name` is one nothing else in the program has)
             match V.find (\d -> match d with | (u, n, _) -> u >= m.first and n == name) (St.getRef c.tc.declared) with
             | Just (u, _, _) -> Ok (reachedBy c m.first deps u)
             | None -> Err "name not in scope: ${name}")
@@ -1205,8 +1281,8 @@ fun saidFirst (ds : [Diagnostic]) : String = M.unwrapOr "" (M.map saidOf (V.head
 -- none gives an `Int` or the like, which proves nothing false.)
 fun distrusted (ex : Exercise) (r : Reached) =
   let strict = proves ex in
-  let vouched = if strict then r.vouched else V.filter (\v -> match v with | (_, name, instance) -> not instance and V.elem name r.own) r.vouched in
-  let natives = if strict then V.filter (\n -> match n with | (_, name, erased) -> erased > 0 or V.elem name r.own) r.natives else [] in
+  let vouched = if strict then r.vouched else V.filter (\v -> match v with | (u, _, instance) -> not instance and V.elem u r.own) r.vouched in
+  let natives = if strict then V.filter (\n -> match n with | (u, _, erased) -> erased > 0 or V.elem u r.own) r.natives else [] in
   match (V.head vouched, V.head natives) with
   | (Just (_, _, instance), _) ->
       if not instance then Just "`${ex.name}`, or something it uses, is `@terminating`, which takes your word that it ends. A proof that loops would prove anything: write it so that the checker sees it end."
@@ -1215,8 +1291,8 @@ fun distrusted (ex : Exercise) (r : Reached) =
   | _ -> None
 
 -- What is wrong, then what the checker says of it, wrapped.
-fun wrappedWhy (name : String) (head : String) (why : String) : String =
-  "${head}\n${S.join "\n" (V.map (\line -> "  " ++ line) (wrapped ("The checker says: " ++ why) 76))}"
+fun wrappedWhy (head : String) (why : String) : String =
+  "${head}\n${S.join "\n" (V.map (\line -> "  " ++ line) (wrapped ("The checker says: " ++ why) 74))}"
 
 -- A name of the session's own, in full: a `use` may bring another of the same
 -- name (`Std.Function.*` has a `compose`), and then the name alone is either.
@@ -1229,8 +1305,8 @@ fun failedTest db (program : String) (name : String) (tests : [(String, String)]
   | None -> None
   | Just (expression, wanted) ->
       let asked = S.join " " (V.map (\w -> if w == name then inFull name else if w == "(" ++ name then "(" ++ inFull name else w) (S.split " " expression)) in
-      let said = saidFor db program asked in
-      if said == wanted then failedTest db program name tests (i + 1) else Just (expression, said, wanted)
+      let gave = saidFor db program asked in
+      if gave == wanted then failedTest db program name tests (i + 1) else Just (expression, gave, wanted)
 
 -- What the prompt says of an expression after `before`: its last line, or
 -- the first error.
@@ -1254,32 +1330,29 @@ fun answerCommand db rest =
           (match answerChecked db lesson rest with
            | Ok True ->
                let note = markedDone db lesson in
-               let why = V.concatMap (\line -> wrapped line 76) ex.why in
-               Reply.Said (barred on "32" (wordsColoured on (S.join "\n" (V.concat [["${paint on "1;32" "✓"} Right."], why, ["(:try puts it on the prompt, to see for yourself; :next goes on.)${note}"]]))))
-           | Ok False -> Reply.Said (barred on "33" (wordsColoured on "${paint on "1;33" "✗"} Not quite. :hint helps; then :answer again (:edit puts yours back)."))
-           | Err why -> Reply.Said (barred on "33" (wordsColoured on (S.join "\n" (wrapped "${paint on "1;33" "✗"} That is not a type${if S.isEmpty why then "" else " (${why})"}: answer with one, as in `:answer Int -> Bool`." 76)))))
+               Reply.Said (verdictShown on True (S.join "\n" (V.concat [["Right."], ex.why, ["(:try puts it on the prompt, to see for yourself; :next goes on.)${note}"]])))
+           | Ok False -> Reply.Said (verdictShown on False "Not quite. :hint helps; then :answer again (:edit puts yours back).")
+           | Err why -> Reply.Said (verdictShown on False "That is not a type${if S.isEmpty why then "" else " (${sayable why 200})"}: answer with one, as in `:answer Int -> Bool`."))
       | _ -> told "(this lesson's exercise is a definition: enter it, or :check)"
 
 -- Whether an answer is the one wanted; or, where a type is wanted, why it
 -- is no type.
 fun answerChecked db (lesson : Lesson) (given : String) =
-  let t = unquoted (S.trim given) in
   match lesson.exercise.answer with
-  | Answer.Said words -> Ok (V.elem (plainAnswer t) (V.map plainAnswer words))
+  | Answer.Said accepted against -> Ok (answersWith accepted against given)
   | Answer.Typed want ->
+      let t = answeredType given in
       if S.isEmpty t or not (balanced t) or V.any (\bad -> S.contains bad t) ["?", "_", "\n", "\r", "=", "--", "{-", ";"] then Err ""
       else
-        let program = S.join "\n" (V.map (\(g : Given) -> g.source) (givensFor lesson.uses)) ++ "\n" in
+        -- (`plus` too, where there are `Nat`s: a length may be given as a sum)
+        let uses = if V.elem "Nat" lesson.uses then V.pushBack lesson.uses "plus" else lesson.uses in
+        let program = S.join "\n" (V.map (\(g : Given) -> g.source) (givensFor uses)) ++ "\n" in
         let hidden = hiddenName (program ++ t) in
         match problemWith db program "\n${hidden} : (x : ${t}) -> Type\n${hidden} x = Int" with
         | Just why -> Err why
         | None ->
             let both = "\n${hidden}1 : (x : ${t}) -> ${want}\n${hidden}1 x = x\n${hidden}2 : (x : ${want}) -> ${t}\n${hidden}2 x = x\n" in
             Ok (M.isNone (problemIn db program both True))
-
--- A text without the backticks around it, as the questions write types.
-fun unquoted (text : String) : String =
-  if S.byteLength text > 2 and S.startsWith "`" text and S.endsWith "`" text then S.trim (S.slice text 1 (S.byteLength text - 1)) else text
 
 -- Whether every bracket of `text` is closed, none before it is opened.
 fun balanced (text : String) : Bool =
@@ -1293,51 +1366,74 @@ fun balanced (text : String) : Bool =
   in
   depth == 0 and low == 0
 
--- An entry entered (`enteredWith`), while a lesson is open: a declaration of
--- a name declared already replaces the one there, if the entry checks
--- (`Items.replacedBy`); and an entry that declares what the exercise asks
--- for is then checked, as `:check` checks it. What the course declared is
--- never replaced: what an entry says of it that is there already is passed
--- over, and an entry that says something else is not taken.
+-- An entry entered (`enteredWith`): while a lesson is open, as `entering`
+-- does, code copied from a lesson's page set in as it is there; and so after
+-- `:edit`, with none open.
 fun enteredInCourse (on : Bool) db file =
-  match lessonOpen db with
-  | None -> enteredWith on db file
-  | Just (lesson : Lesson) ->
-      let entry = answered "" (\() -> sessionSource db file) in
-      let before = earlierIn db in
-      let given = (learningIn db).given in
-      let there = M.unwrapOr [] (itemsIn before) in
-      let items = M.unwrapOr [] (itemsIn entry) in
-      -- (one that does not parse is an answer, too: the one to put right)
-      let a = if M.isNone (itemsIn entry) or not (V.isEmpty (definedIn items)) then attempted db (S.trimEnd entry) else () in
-      let ofGiven = V.filter (\n -> V.elem n given) (definedIn items) in
-      let others = V.filter (\n -> saidOfName items n != saidOfName there n) ofGiven in
-      if not (V.isEmpty others) then
-        wordsColoured on (S.join "\n" (wrapped "(${listed (V.map (\n -> "`${n}`") others)} ${if V.len others == 1 then "is" else "are"} the lesson's, and cannot be replaced: give yours another name)" 78))
-      else
-        let asked = if V.isEmpty ofGiven then items else V.filter (\(it : Item) -> not (V.any (\n -> V.elem n ofGiven) (definedIn [it]))) items in
-        if V.isEmpty asked and not (V.isEmpty items) then wordsColoured on "(${listed (V.map (\n -> "`${n}`") ofGiven)} ${if V.len ofGiven == 1 then "is" else "are"} declared already, just so)"
-        else
-          let source = if V.isEmpty ofGiven then () else setSessionSource db file (sourceOf asked) in
-          let left = replacedBy asked there in
-          let replaced = V.len left != V.len there in
-          let base = if replaced then sourceOf left else before in
-          let w = if replaced then setSessionEarlier db 0 base else () in
-          let said = answered "(that entry could not be entered)" (\() -> enteredWith on db file) in
-          let kept = earlierIn db != base in
-          -- (an entry refused leaves what it would have replaced)
-          let r = if replaced and not kept then setSessionEarlier db 0 before else () in
-          if not (asksFor lesson.exercise asked entry) then said
-          else if not kept then said ++ "\n" ++ barred on "33" (wordsColoured on "${paint on "1;33" "✗"} Not yet: the checker refused that; the errors above say why.\n:edit puts it back on the prompt to put right; :hint helps.")
-          else said ++ "\n" ++ verdictOn on db lesson
+  let l = courseState db in
+  let u = if l.editing then setSessionLearning db 0 { l | editing = False } else () in
+  if l.at < 0 and not l.editing then enteredWith on db file
+  else
+    let entry = setOut (S.trimEnd (answered "" (\() -> sessionSource db file))) in
+    let items = M.unwrapOr [] (itemsIn entry) in
+    let a = match lessonOpen db with | Just (lesson : Lesson) if asksFor lesson.exercise items entry -> attempted db entry | _ -> () in
+    entering on db file entry
+
+-- An entry, whose declarations each replace the one of the same name there
+-- already, if it checks (`Items.replacedBy`); one that declares what the open
+-- lesson's exercise asks for is then checked, as `:check` checks it. What the
+-- course declared is never replaced: what an entry says of it that is there
+-- already is passed over, and an entry that says something else is not taken.
+-- An expression at the end of an entry is run once the rest is declared.
+fun entering (on : Bool) db file (entry : String) =
+  let before = earlierIn db in
+  let given = (courseState db).given in
+  let there = M.unwrapOr [] (itemsIn before) in
+  let all = M.unwrapOr [] (itemsIn entry) in
+  let terms = V.filter (\(it : Item) -> it.kind == ItemKind.Term) all in
+  let items = V.filter (\(it : Item) -> it.kind != ItemKind.Term) all in
+  if not (V.isEmpty terms) and V.any (\(it : Item) -> it.kind != ItemKind.Comment) items then
+    let first = entering on db file (S.trimEnd (sourceOf items)) in
+    if V.all (\n -> V.elem n (declaredBy (earlierIn db)) and saidOfName (M.unwrapOr [] (itemsIn (earlierIn db))) n == saidOfName items n or V.elem n given) (definedIn items) then
+      let u = setSessionSource db file (S.trim (sourceOf terms)) in
+      first ++ "\n" ++ enteredWith on db file
+    else first
+  else
+    let ofGiven = V.filter (\n -> V.elem n given) (definedIn items) in
+    let others = V.filter (\n -> (let words = saidOfName items n in words != saidOfName there n and not (V.any (\(g : Given) -> g.name == n and isGiven g words) givens))) ofGiven in
+    let asked = if V.isEmpty ofGiven then all else V.filter (\(it : Item) -> not (V.any (\n -> V.elem n ofGiven) (definedIn [it]))) all in
+    if not (V.isEmpty others) then
+      wordsColoured on (S.join "\n" (wrapped "(${listed (V.map (\n -> "`${n}`") others)} ${if V.len others == 1 then "is" else "are"} the lesson's, and cannot be replaced: give yours another name)" 78))
+    else if V.isEmpty asked and not (V.isEmpty all) then
+      wordsColoured on "(${listed (V.map (\n -> "`${n}`") ofGiven)} ${if V.len ofGiven == 1 then "is" else "are"} declared already, just so)"
+    else
+      let source = setSessionSource db file (if V.isEmpty ofGiven then entry else S.trimEnd (sourceOf asked)) in
+      let base = sourceOf (replacedBy asked there) in
+      let replaced = base != before in
+      let w = if replaced then setSessionEarlier db 0 base else () in
+      let text = answered "(that entry could not be entered)" (\() -> enteredWith on db file) in
+      let kept = earlierIn db != base in
+      let full = base ++ S.trimEnd (answered "" (\() -> sessionSource db file)) ++ "\n" in
+      -- (an entry refused leaves what it would have replaced)
+      let r = if replaced and not kept then setSessionEarlier db 0 before else () in
+      let note = if kept then None else V.foldl (\acc n -> if M.isSome acc then acc else capturedNote db full n) None (definedIn asked) in
+      match lessonOpen db with
+      | Just (lesson : Lesson) if asksFor lesson.exercise asked entry ->
+          if kept then text ++ "\n" ++ verdictOn on db lesson
+          else text ++ "\n" ++ verdictShown on False "Not yet: the checker refused that; the errors above say why.${M.unwrapOr "" (M.map (\n -> "\n" ++ n) note)}\n:edit puts it back on the prompt to put right; :hint helps."
+      | _ ->
+          match note with
+          | Just n -> text ++ "\n" ++ wordsColoured on (S.join "\n" (wrapped "(${n})" 78))
+          | None -> text
 
 -- Whether an entry declares what an exercise asks for. One that does not
--- parse declares nothing, but is an attempt at it if it has its signature.
+-- parse declares nothing, but is an attempt at it if a line of it begins as
+-- the exercise's signature or equation does.
 fun asksFor (ex : Exercise) (items : [Item]) (entry : String) : Bool =
   match ex.kind with
   | Kind.Predict -> False
   | _ ->
-      if V.isEmpty items then V.any (\line -> S.startsWith "${ex.name} :" line) (S.split "\n" entry)
+      if V.isEmpty items then V.any (\line -> S.startsWith "${ex.name} " line and (S.contains "=" line or S.contains ":" line)) (S.split "\n" entry)
       else V.elem ex.name (definedIn items)
 
 -- `:module`: what has been declared so far, a line each, as the Rust REPL
@@ -1477,14 +1573,16 @@ fun keptProof db rest =
               let v = setSessionProving db 0 None in
               let said = if V.isEmpty p.goals then "(proved)" else "(kept, with goals left: ${S.join ", " (V.map (\g -> "?" ++ g) p.goals)})" in
               -- (a proof that changed what the course's exercise asks for is
-              -- checked, as an entry of it is)
+              -- checked, as an entry of it is, and is the last answer)
               let words = \text name -> saidOfName (M.unwrapOr [] (itemsIn text)) name in
               match lessonOpen db with
               | Just (lesson : Lesson) ->
                   (match lesson.exercise.kind with
                    | Kind.Predict -> Reply.Said said
                    | _ ->
-                       if words before lesson.exercise.name != words p.source lesson.exercise.name then Reply.Said (said ++ "\n" ++ verdictOn (colourOn ()) db lesson)
+                       if words before lesson.exercise.name != words p.source lesson.exercise.name then
+                         (let a = attempted db (M.unwrapOr "" (writtenBy db lesson.exercise.name)) in
+                          Reply.Said (said ++ "\n" ++ verdictOn (colourOn ()) db lesson))
                        else Reply.Said said)
               | None -> Reply.Said said
 
@@ -1593,7 +1691,21 @@ def cheats : [(String, [String], String)] =
     ( "a `plus` of one's own from before",
       ["data Nat = Z | S Nat\nuse Nat.*\nplus : Nat -> Nat -> Nat\nplus n m = m\ndata Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*", ":learn induction", "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc n m = Refl"],
       "your `plus` is not the lesson's" ),
-    ("what another lesson declared", [":learn decidable", ":learn impossible", ":check"], "of yours yet")
+    ("what another lesson declared", [":learn decidable", ":learn impossible", ":check"], "of yours yet"),
+    ( "a native, with a module's definition of the same name",
+      [":learn impossible", "module M where\n  @pub\n  zeroNotSucc : Int\n  zeroNotSucc = 0\n  @pub\n  boom : Int -> a\n  boom n = arrayGetOr (boom2 n) (arrayFromList List.Nil) zeroNotSucc\n  @terminating\n  boom2 : Int -> a\n  boom2 n = boom2 n\n", "use M (boom)", "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p = boom 1"],
+      "Not yet: `zeroNotSucc`" ),
+    ( "a loop, with a module's definition of the same name",
+      [":learn symmetry", "module M where\n  @pub\n  sym : Int\n  sym = 0\n  @pub\n  @terminating\n  boom : Int -> a\n  boom n = boom sym\n", "use M (boom)", "${symType}sym p = boom 1"],
+      "is `@terminating`" ),
+    ("an `n` of one's own", [":learn impossible", "n : Nat\nn = Z", "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p impossible"], "`n` is what you have declared"),
+    ("an `n` and an `m` of one's own", [":learn transport", "n : Nat\nn = S Z", "m : Nat\nm = S Z", "castVec : Eq n m -> Vec n a -> Vec m a\ncastVec p v = v"], "Not yet"),
+    ("taking one away only once", [":learn erased-proofs", "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = n\nminus Z (S m) p impossible"], "Not yet: `minus` has the type"),
+    ("nothing but the first two", [":learn fin", "index : Fin n -> Vec n a -> a\nindex FZ (Cons x xs) = x\nindex (FS i) (Cons x (Cons y ys)) = y\nindex (FS i) (Cons x Nil) impossible"], "Not yet: `index` has the type"),
+    ("always two", [":learn erasure", "len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = S (S Z)"], "Not yet: `len` has the type"),
+    ( "kept the wrong way round",
+      [":learn sigma", "snoc : {n : Nat} -> {a : Type} -> Vec n a -> a -> Vec (S n) a\nsnoc Nil y = Cons y Nil\nsnoc (Cons x xs) y = Cons x (snoc xs y)", "filter : (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)\nfilter p Nil = Sigma Z Nil\nfilter p (Cons x xs) = case filter p xs of\n  Sigma k ys -> if p x then Sigma (S k) (snoc ys x) else Sigma k ys"],
+      "Not yet: `filter` has the type" )
   ]
 
 -- Right answers, whatever else is in the session, and however they are put.
@@ -1614,7 +1726,21 @@ def rightAnswers : [(String, [String], String)] =
     ("a `check'` of one's own", ["check' : Int\ncheck' = 1", ":learn symmetry", "${symType}sym Refl = Refl"], "That's it"),
     ( "a proof in tactic mode, with entries in between",
       [":learn tactics", "plusOne : (n : Nat) -> Eq (plus n (S Z)) (S n)\nplusOne n = ?p", ":tactic ?p", "helper : Int\nhelper = 5", ":by induction n", ":by exact Refl", ":learn matching", ":learn tactics", ":by exact cong S (plusOne n1)", ":qed"],
-      "That's it" )
+      "That's it" ),
+    ("an `n` of one's own, the variable bound", ["n = 3", ":learn matching", "tail : {n : Nat} -> {a : Type} -> Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"], "That's it"),
+    ( "an `a` and a `t` of one's own, what a lesson uses declared after",
+      ["a = 3", "n = 1", "t = 2", ":learn fin", "index : {n : Nat} -> {a : Type} -> Fin n -> Vec n a -> a\nindex FZ (Cons x xs) = x\nindex (FS i) (Cons x xs) = index i xs"],
+      "That's it" ),
+    ("a goal in a module", ["module M where\n  @pub\n  bad : Int\n  bad = ?x\n  @pub\n  ok : Int\n  ok = 1\n", "use M (ok)", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"], "That's it"),
+    ( "a goal in a type elsewhere",
+      ["Pick : Bool -> Type\nPick True = Int\nPick False = ?t", "three : Pick True\nthree = 3", "use2 : List Int\nuse2 = three :: ?rest", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"],
+      "That's it" ),
+    ( "a module's definition of the same name, with a goal",
+      [":learn typed-language", "module M where\n  @pub\n  eval : Int -> Int\n  eval n = ?later\n  @pub\n  same : Int -> Int\n  same n = n\n", "use M (same)", "eval : Expr t -> Val t\neval (Num n) = same n\neval (Truth b) = b\neval (Add x y) = eval x + eval y\neval (Less x y) = eval x < eval y\neval (If c x y) = if eval c then eval x else eval y"],
+      "That's it" ),
+    ("copied from a page", [":learn matching", "    tail : Vec (S n) a -> Vec n a\n    tail (Cons x xs) = xs"], "That's it"),
+    ("copied from where it begins", [":learn matching", "tail : Vec (S n) a -> Vec n a\n    tail (Cons x xs) = xs"], "That's it"),
+    ("what a lesson uses, declared as it shows it", ["data Nat = Z | S Nat\nuse Nat.*\ndata Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\nuse Vec.*", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"], "That's it")
   ]
 
 -- What an entry does to what is declared already.
@@ -1628,7 +1754,18 @@ def entriesInCourse : [(String, [String], String)] =
     ("and kept, if the new one is refused", ["foo : Int\nfoo = 42", ":learn 3", "foo : Int\nfoo = \"no\"", "foo"], "42 : Int"),
     ("what is the lesson's, entered again", [":learn induction", ":back", "cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\n-- the same\ncong f  Refl = Refl"], "`cong` is declared already"),
     ("what is declared during a proof stays", ["foo : Int\nfoo = ?h", ":tactic ?h", "helper : Int\nhelper = 5", ":by exact 3", ":qed", "helper + foo"], "8 : Int"),
-    ("a proof of what is gone", ["foo : Int\nfoo = ?h", ":tactic ?h", ":reset", ":by exact 3"], "not among what is declared any more")
+    ("a proof of what is gone", ["foo : Int\nfoo = ?h", ":tactic ?h", ":reset", ":by exact 3"], "not among what is declared any more"),
+    ("a fixity of one operator of two", ["infixl 6 <+>, <->\n(<+>) : Int -> Int -> Int\nx <+> y = x + y\n(<->) : Int -> Int -> Int\nx <-> y = x - y", ":learn 3", "infixr 5 <+>", "10 <-> 3 <-> 2"], "5 : Int"),
+    ("an answer, and a use of it", [":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs\ntail (Cons 1 (Cons 2 Nil))"], "Cons 2 Nil : Vec (S Z) Int"),
+    ("and the answer is kept", [":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs\ntail (Cons 1 Nil)", ":check"], "That's it"),
+    ("an instance is entered again", ["trait Size (a : Type) where\n  size : a -> Int", "instance Size (List Int) where\n  size xs = 1", "instance Size (List Bool) where\n  size xs = 2", ":learn 3", "instance Size (List Int) where\n  size xs = 11", "size (1 :: Nil) + size (True :: Nil)"], "13 : Int"),
+    ("a module is entered again", ["module M where\n  @pub\n  a1 : Int\n  a1 = 1\n", "use M (a1)", ":learn 3", "module M where\n  @pub\n  a1 : Int\n  a1 = 2\n", "a1"], "2 : Int"),
+    ("a goal that nothing run uses", ["xs : Int\nxs = ?later", "1 + 2"], "3 : Int"),
+    ("an error is said once", [":learn 3", "foo = (", "foo : Int\nfoo = [", ":edit"], "foo : Int\nfoo = ["),
+    ("`:edit`, all of a definition", [":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = ?r", "foo = 1", "tail (Cons x xs) = xs", ":edit tail"], "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"),
+    ("`:edit`, the answer and not a helper", [":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = x", "helper : Int\nhelper = 3", ":edit"], "tail (Cons x xs) = x"),
+    ("`:edit` after a proof is kept", [":learn induction", "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc Z m = Refl\nplusSucc (S k) m = ?q", ":tactic ?q", ":by exact cong S (plusSucc k m)", ":qed", ":edit"], "plusSucc (S k) m = (cong S (plusSucc k m))"),
+    ("`:edit` with no lesson open", [":learn 3", "foo : Int\nfoo = 1", ":learn off", ":edit", "foo : Int\nfoo = 2", "foo"], "2 : Int")
   ]
 
 -- The same, of sessions that name Std, which must be compiled: left to
@@ -2034,6 +2171,40 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
 @test fun aRightAnswerIsTaken () = assertEq (V.concatMap (\c -> caseReplayed c) rightAnswers) [] "whatever is around it"
 
 @test fun anEntryReplacesWhatItDeclares () = assertEq (V.concatMap (\c -> caseReplayed c) entriesInCourse) [] "and nothing else"
+
+@test fun aCommandEndsADefinition () =
+  let db = batchSession () in
+  let q = quietCourse db in
+  let o = learnCommand db "matching" in
+  let shown = \text -> (let u = setSessionSource db 0 text in plainOf (enteredShown db 0)) in
+  let waits = \text -> (let u = setSessionSource db 0 text in not (V.isEmpty (errorsIn db 0))) in
+  let hint = shown "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs\n:hint" in
+  let later = shown "foo : Int\nfoo = 3\n:edit" in
+  let a = assertEq (V.map waits ["foo = 3\n:check", "foo = 3\n:nosuch", "foo = 3\n  :: Nil"]) [False, True, True] "no empty line is wanted after one" in
+  let b = assertEq (S.contains "That's it" hint, S.contains "Hint 1 of 2" hint) (True, True) "entered, and the command run" in
+  assertEq (S.contains "foo : Int" later, S.contains "type `:edit` again" later) (True, True) "or said to be for a line of its own"
+
+@test fun aQuestionTakesAnAnswerHoweverItIsPut () =
+  let two = answersWith ["2", "two"] ["three", "not"] in
+  let a = assertEq (V.map two ["2", "2 equations", "(2)", "N=2", "Two.", "\"2\""], V.map two ["3", "2 or 3", "not 2", "", "22"]) (V.replicate 6 True, V.replicate 5 False) "a number" in
+  let b = assertEq (V.map answeredType ["Type 1.", "`Type 1`", "\"Type 1\"", "type 1", "it is Type 1!", "Vec Z a"]) ["Type 1", "Type 1", "Type 1", "Type 1", "Type 1", "Vec Z a"] "a type" in
+  let c = assertEq (wrapped "aaaa bbbbbbbbbbbb cc" 5, V.map columns ["abc", "変数"]) (["aaaa", "bbbbb", "bbbbb", "bb cc"], [3, 4]) "a word too long is broken; a wide character is two columns" in
+  assertEq (sayable "a\u{1b}[31mb" 40, sayable "abcdefgh" 6) ("a?[31mb", "abcd..") "nothing that moves the terminal, and not too much"
+
+-- What is said of an answer, in colour or not, is the same text, of at most
+-- 80 columns.
+@test fun aVerdictFitsTheScreen () =
+  let long = "Not yet: `index` is not of the type asked for,\n    index : Fin n -> Vec n a -> a\n:edit puts your `answer` back on the prompt; :hint helps, and so does looking at it." in
+  let lines = S.split "\n" (verdictShown False False long) in
+  let a = assertEq (plainOf (verdictShown True False long), V.all (\l -> columns l <= 80) lines) (verdictShown False False long, True) "wrapped before it is coloured" in
+  let db = batchSession () in
+  let q = quietCourse db in
+  let o = learnCommand db "fin" in
+  let said = enteredAs db "index : (aVeryLongNameForTheIndexOfIt : Fin n) -> (aVeryLongNameForTheVectorItIsIn : Vec n a) -> Maybe a\nindex i v = Nothing" in
+  let p = learnCommand db "types-are-values" in
+  let wide = enteredAs db "Pick : Bool -> Type\nPick True = Int\nPick False = String\npick : (b : Bool) -> Pick b\npick True = 42\npick False = \"変数変数変数変数変数変数変数変数変数変数変数変数変数変数変数変数変数変数変数変数\"" in
+  let bars = \text -> V.filter (\l -> S.startsWith "┃" l and columns l > 80) (S.split "\n" text) in
+  assertEq (V.append (bars said) (bars wide), S.contains "Not yet" said, S.contains "Not yet" wide) ([], True, True) "whatever the answer was"
 
 @test fun progressIsKeptBetweenSessions () =
   match M.orElse (getEnv "TMP") (M.orElse (getEnv "TEMP") (getEnv "TMPDIR")) with

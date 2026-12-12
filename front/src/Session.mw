@@ -133,9 +133,10 @@ database! {
 -- has declared, by name, which a learner's entry never replaces; the
 -- lesson open last (-1 for none), which `:learn` takes up again;
 -- whether the course's contents were the last thing `:learn` showed, so
--- that `:next` opens a lesson rather than the tour; and the learner's last
+-- that `:next` opens a lesson rather than the tour; the learner's last
 -- answer in the lesson open, right or not, which `:edit` puts back on the
--- prompt.
+-- prompt; and whether `:edit` has just put something there, whose entry then
+-- replaces what is declared already, a lesson open or not.
 @derive(PartialEq)
 @pub record Learning = {
   at : Int,
@@ -148,7 +149,8 @@ database! {
   given : [String],
   last : Int,
   listed : Bool,
-  attempt : String
+  attempt : String,
+  editing : Bool
 }
 
 -- What renaming found wrong, at the name it was resolving: its headline,
@@ -193,6 +195,23 @@ fun prepared (text : String) (prelude : Result [Diagnostic] SurfaceProgram) (std
            if not (V.isEmpty problems) then "(error)"
            else if V.isEmpty deps then Lo.cutText (sccModule m) "Main"
            else Lo.cutTextLinked (sccModule m) own "Main" False (V.map (\d -> match d with | (_, _, cp) -> cp) deps))
+  | _ -> "(error)"
+
+-- The same, for a prompt to run: without the definitions with a goal left in
+-- them that it does not use (`Lower.cutTextToRun`).
+@pub fun cutToRun (text : String) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : String ! e =
+  match (Surface.parsed text, prelude) with
+  | (Ok prog, Ok pre) ->
+      let deps =
+        if not (S.contains "Std" text) then []
+        else (match std () with | Ok (names, c) -> [("Std", names, c)] | Err _ -> [])
+      in
+      let first = V.foldl (\acc d -> match d with | (_, _, (c : Compiled)) -> if c.high > acc then c.high else acc) 0 deps in
+      let vis = Rename.mentionsVisibility (Rename.programOf prog) in
+      (match Rename.renamePackageWith "Main" [([], prog)] pre (V.map (\d -> match d with | (n, ns, _) -> (n, ns)) deps) [] first True vis with
+       | (m, own, problems) ->
+           if not (V.isEmpty problems) then "(error)"
+           else Lo.cutTextToRun (sccModule m) own "Main" (V.map (\d -> match d with | (_, _, cp) -> cp) deps))
   | _ -> "(error)"
 
 -- What is wrong with a program: what its syntax says, or what renaming it

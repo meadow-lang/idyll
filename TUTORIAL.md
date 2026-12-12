@@ -227,7 +227,7 @@ and `meadowup` install; the Rust REPL in `idyll-driver/` hasn't got it.
 | `:try`                   | the example, then a start on the exercise, on the prompt |
 | `:hint`                  | the next hint: two or three, each telling more      |
 | `:edit`                  | your last answer, back on the prompt to put right   |
-| `:edit pick`             | your declaration of that name, back on the prompt   |
+| `:edit pick`             | your declaration of that name, all of it, back on the prompt |
 | `:check`                 | check the exercise against what you have declared   |
 | `:answer <text>`         | answer a question: a word, or a type                |
 | `:solution`              | an answer and why it works (the lesson isn't done)  |
@@ -249,7 +249,14 @@ of a name you have already declared replaces the old one.
 While a lesson is open, a definition stays open as you type it: **Enter**
 begins a new line, **Up** and **Down** go back to a line to change it, and
 an empty line enters the whole. If it is refused, or isn't what was asked,
-`:edit` puts it back on the prompt as you left it.
+`:edit` puts it back on the prompt as you left it. You can paste code from a
+lesson as it stands on the page, and end a definition with an expression
+that tries it, or with a command, such as `:hint`.
+
+A name of your own can get in the way of a variable: in a session where you
+have declared an `n`, `Vec n a` means that `n`, not any length. The course
+says so when it happens. Bind the variable, `{n : Nat} -> Vec n a -> ..`, or
+`:reset`.
 
 Each lesson declares what it uses (`Nat`, `Vec`, `plus`, `Eq`, ...) if you
 haven't, so you can start anywhere; `:declarations` shows them, and you

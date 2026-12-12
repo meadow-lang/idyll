@@ -1452,24 +1452,30 @@ work things out, so each lesson explains one thing and asks one thing:
   the definition rests on (below), and then each test, an expression, must
   say what the lesson wants, as the prompt says it (`ran`). What the lesson
   uses must be there as the course declares it: with a `plus` of the
-  learner's own, the lesson has nothing to check;
+  learner's own, the lesson has nothing to check. `T`, and everything a
+  lesson declares, binds each variable it uses: a variable a signature
+  leaves unbound is bound for you only where the program declares nothing
+  of that name, and a learner may well have an `n`. Where the learner's own
+  signature means that `n`, the verdict says so (`Trust.capturedIn`);
 - **fix**: the same, from a definition the checker refuses;
-- **predict**: say what the checker will do, with `:answer`. A word is
-  compared case and spaces aside. A type is compared by the checker, after
+- **predict**: say what the checker will do, with `:answer`. A word counts
+  whatever is around it ("2 equations", "yes!"), if no other answer is there
+  too (`Course.answersWith`), and a type without its quotes or a full stop
+  (`Course.answeredType`). A type is compared by the checker, after
   what the lesson uses alone: the answer and the type wanted are each
   accepted where the other is wanted, so universes must agree as well as
   what computes. An answer with brackets that do not pair, a `=`, `?`,
   `_`, `;`, a comment or a line break is no type.
 
 What a definition rests on is read off the terms the checker made, never
-off the source (`Trust.mw`, `reachedBy`): from the exercise's, through
+off the source (`Trust.mw`, `reachedBy`): from the hidden check's, whose
+body is the exercise's definition and no other of that name, through
 every definition they mention, the instances the checker found for them,
 the prelude, and Std's own compiled code (`Interface.Compiled`). A name in a
 comment, or the same name somewhere else, is no use of it. Of what is
 reached:
-- a goal, `?name`, is still to be filled. One the exercise does not reach
-  is no matter. What has one is left out of the tests' program, as a
-  top-level value that is a goal stops a program before it begins;
+- a goal, `?name`, is still to be filled, in a definition or in the type of
+  one. One the exercise does not reach is no matter;
 - a definition that uses itself and that nothing shows to end is turned
   down: one marked `@terminating`, however it is written, and, in a proof,
   an instance that uses itself. The termination check takes an instance to
@@ -1503,15 +1509,19 @@ first. No given is named as an exercise is, so what one lesson declares is
 never another's answer. `:reset` with a lesson open declares them again.
 
 What a session declares is read by the parser (`Items.mw`): its top-level
-items, each with what it defines and its own piece of the source, the
+items, each with what it defines (an instance, its head; a fixity, its
+operators) and its own piece of the source, the
 pieces together the whole. So `y <+> z = e` defines `<+>`, `foo (let x = 3 in
 x)` defines nothing, and a trait's methods are its trait's. While a lesson
 is open, an entry that defines a name defined already replaces it
 (`Items.replacedBy`), with the attributes and comment above it, so that a
 wrong attempt can be put right; equations alone keep the signature there
 is. The old one comes back if the new one is refused. What the course
-declared is never replaced: entered again just so, it is passed over, and
-something else by its name is not taken. An entry that defines the
+declared is never replaced: entered again just so, or as the lesson shows it,
+it is passed over, and something else by its name is not taken. An
+expression at the end of an entry is run once the rest is declared, and code
+copied from a lesson's page, set in as it is there, is moved to the left
+first (`Items.setOut`). An entry that defines the
 exercise's name is checked as `:check` checks it, and so is a proof kept by
 `:qed` that changed it.
 
@@ -1524,9 +1534,14 @@ An answer can be gone over before it is entered and after. While a lesson
 is open, an entry of one line that declares something is unfinished
 (`Prompt.errorsIn`, `startsAnswer`), so a definition takes lines until an
 empty one, and the line editor's Up and Down go between them. What was
-answered last is kept in `Learning.attempt`, and `:edit` puts it back on the
-prompt; `:edit NAME` does the same with a declaration of the learner's. With
-no lesson open, `:edit` puts back the last entry.
+answered last, the exercise and no helper, is kept in `Learning.attempt`, and
+`:edit` puts it back on the prompt; after `:qed`, that is the definition with
+the proof in it. `:edit NAME` does the same with a declaration of the
+learner's, all of it, wherever its pieces were entered. With no answer, or no
+lesson open, `:edit` puts back the last entry. What is entered after an
+`:edit` replaces what it declares, a lesson open or not. A command typed as
+the last line of a definition still open enters the definition, and then is
+run (`Prompt.commandAtEnd`).
 
 A lesson is set out in parts: its words under a rule, what is asked in a box
 (`Paint.boxed`), and what is said of an answer with a bar down its side
@@ -1559,7 +1574,10 @@ operator (`d == 0`) does not stop a line being a signature.
 The prompt runs an expression on Glade, as a program runs: the program,
 the declarations so far and the entry, is lowered to Cut (`Session.cutIn`,
 linked with Std where it names it) and handed to `meadow cut`, and what it
-prints is split from its answer. Where Meadow cannot be run, or
+prints is split from its answer. A definition the entry does not use is left
+out, one with a goal in it too (`Lower.cutTextToRun`): a top-level value that
+is a goal would stop the program before it began. The same thing said many
+times by the parser is said once (`drawnAs`). Where Meadow cannot be run, or
 `IDYLL_REPL_CEK` is set, the CEK machine runs it instead.
 
 `Idyll agent` (`Agent.mw`, an `mcp!`) serves the same things to agents,

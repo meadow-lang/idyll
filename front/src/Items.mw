@@ -24,8 +24,9 @@ use Std.Result.Result.*
 @derive(PartialEq)
 @pub data ItemKind = Signature | Equation | Native | Type | Effect | Instance | Use | Fixity | Module | Term | Comment
 
--- An item: what it is, what it declares (an instance, the name it is given;
--- a `use`, its path; a fixity, its operators), and its piece of the source,
+-- An item: what it is, what it declares (an instance, its head; a `use`, its
+-- path; a fixity, its operators; a module, its name), and its piece of the
+-- source,
 -- its attributes and the comment just above it with it. The pieces, one
 -- after another, are the whole source.
 @pub record Item = {
@@ -90,7 +91,9 @@ fun declaredAs (prog : SurfaceProgram) (it : IdyllItem) : (ItemKind, [String]) =
   | Just (IdyllItemBody.DataDecl _) -> (ItemKind.Type, datas ())
   | Just (IdyllItemBody.RecordDecl _) -> (ItemKind.Type, datas ())
   | Just (IdyllItemBody.TraitDecl _) -> (ItemKind.Type, datas ())
-  | Just (IdyllItemBody.InstanceDecl _) -> (ItemKind.Instance, V.take (V.map (\d -> nameOfDecl a d) (decls ())) 1)
+  -- (by its head, `instance Size (List Int)`: the name it is given is not one
+  -- a program could write)
+  | Just (IdyllItemBody.InstanceDecl d) -> (ItemKind.Instance, [S.join " " (V.takeWhile (\w -> w != "where") (V.drop (wordsOf (R.text (syntaxIdyllInstanceDecl d))) 1))])
   | Just (IdyllItemBody.EffectDecl _) ->
       (ItemKind.Effect, V.map (\e -> name (Surface.surfaceEffectName a e)) (V.filter (\e -> inside (Surface.metaSurfaceEffect a e)) (Surface.surfaceFileEffects a root)))
   | Just (IdyllItemBody.UseDecl _) ->
@@ -101,7 +104,7 @@ fun declaredAs (prog : SurfaceProgram) (it : IdyllItem) : (ItemKind, [String]) =
       )
   -- (`infixl 6 <+>, (<:>)`: the words after the level)
   | Just (IdyllItemBody.FixityDecl d) -> (ItemKind.Fixity, V.drop (V.filter (\w -> not (V.elem w [",", "(", ")", "«{»", "«}»"])) (wordsOf (R.text (syntaxIdyllFixityDecl d)))) 2)
-  | Just (IdyllItemBody.ModuleDecl _) -> (ItemKind.Module, [])
+  | Just (IdyllItemBody.ModuleDecl d) -> (ItemKind.Module, V.take (V.drop (wordsOf (R.text (syntaxIdyllModuleDecl d))) 2) 1)
   | Just (IdyllItemBody.Line _) ->
       (match V.head (decls ()) with
        | None -> (ItemKind.Term, [])
@@ -162,10 +165,11 @@ fun nameOfDecl a (d : SurfaceDecl) : String =
   V.concatMap (\(it : Item) -> if defines it and V.elem name it.names then wordsOf it.source else []) items
 
 -- `there`, the items of a session, without what `entry`'s define again:
--- each definition, type, effect or instance of a name `entry` gives anew,
+-- each definition, type, effect, module or instance `entry` gives anew,
 -- and the `use T.*` of a type it gives anew with a `use T.*` of its own. A
 -- definition's signature stays if `entry` has only equations for it, and
--- so do the constructors in scope of a type whose `use` it does not give.
+-- so do the constructors in scope of a type whose `use` it does not give,
+-- and the fixities of the operators it does not give one.
 @pub fun replacedBy (entry : [Item]) (there : [Item]) : [Item] =
   let named = \kinds -> V.concatMap (\(it : Item) -> if V.elem it.kind kinds then it.names else []) entry in
   let again = named [ItemKind.Signature, ItemKind.Native, ItemKind.Type, ItemKind.Effect] in
@@ -174,17 +178,51 @@ fun nameOfDecl a (d : SurfaceDecl) : String =
   let types = named [ItemKind.Type] in
   let uses = named [ItemKind.Use] in
   let fixities = named [ItemKind.Fixity] in
+  let modules = named [ItemKind.Module] in
   let any = \names (it : Item) -> V.any (\x -> V.elem x names) it.names in
-  V.filter
+  V.concatMap
     (\(it : Item) ->
-      not
-        (match it.kind with
-         | ItemKind.Equation -> any again it or any equations it
-         | ItemKind.Instance -> any instances it
-         | ItemKind.Use -> any types it and any uses it
-         | ItemKind.Fixity -> any fixities it
-         | _ -> defines it and any again it))
+      let gone =
+        match it.kind with
+        | ItemKind.Equation -> any again it or any equations it
+        | ItemKind.Instance -> any instances it
+        | ItemKind.Module -> any modules it
+        | ItemKind.Use -> any types it and any uses it
+        | ItemKind.Fixity -> V.all (\x -> V.elem x fixities) it.names
+        | _ -> defines it and any again it
+      in
+      if gone then []
+      else if it.kind == ItemKind.Fixity and any fixities it then
+        -- (`infixl 6 <+>, <->`, of which one is given anew)
+        (let left = V.filter (\x -> not (V.elem x fixities)) it.names in
+         let words = V.filter (\w -> w != "«{»" and w != "«}»") (wordsOf it.source) in
+         [{ it | names = left, source = "${S.join " " (V.take words 2)} ${S.join ", " left}\n" }])
+      else [it])
     there
+
+-- What `items` have that defines `name`, put together, with the `use T.*` of
+-- a type: to be changed and entered again.
+@pub fun writtenOf (items : [Item]) (name : String) : String =
+  let mine = V.filter (\(it : Item) -> V.elem name it.names and (defines it or it.kind == ItemKind.Use)) items in
+  if V.any defines mine then S.join "\n" (V.map (\(it : Item) -> S.trimEnd it.source) mine) else ""
+
+-- `text` without the columns every line of it is set in by, as one copied
+-- from a lesson's page is; or the lines after the first, if it was copied
+-- from where its code begins: it parses only so, or the first is a signature
+-- and one of the others an equation of the same name.
+@pub fun setOut (text : String) : String =
+  let lines = S.split "\n" text in
+  let inset = \ls -> V.foldl (\acc l -> if S.isEmpty (S.trim l) then acc else min acc (S.byteLength l - S.byteLength (S.trimStart l))) 1000 ls in
+  let out = \n ls -> V.map (\l -> if S.byteLength l <= n then S.trimStart l else S.drop l n) ls in
+  let n = inset lines in
+  if n > 0 and n < 1000 then S.join "\n" (out n lines)
+  else
+    let rest = V.drop lines 1 in
+    let k = inset rest in
+    let tried = S.join "\n" (V.append (V.take lines 1) (out k rest)) in
+    let name = V.getOr "" (S.split " " (V.getOr "" lines 0)) 0 in
+    let again = S.startsWith (name ++ " : ") (V.getOr "" lines 0) and V.any (\l -> S.startsWith (name ++ " ") l and (S.contains " = " l or S.endsWith " impossible" l)) (out k rest) in
+    if k > 0 and k < 1000 and (again or M.isNone (itemsIn text)) and M.isSome (itemsIn tried) then tried else text
 
 -- --- tests ---------------------------------------------------------------------------
 
@@ -226,4 +264,7 @@ fun seen (text : String) : [(ItemKind, [String])] = V.map (\(it : Item) -> (it.k
   let b = assertEq (left "@terminating\n-- f\nf : Int -> Int\nf x = f x\ng = 1\n" "f : Int -> Int\nf x = x") "g = 1\n" "a signature with its attribute and comment" in
   let c = assertEq (left "f : Int -> Int\nf x = 1\ng = 1\n" "f x = x") "f : Int -> Int\ng = 1\n" "equations alone keep the signature" in
   let d = assertEq (left "data C = R | G\nuse C.*\n" "data C = R | B", left "data C = R | G\nuse C.*\n" "data C = R\nuse C.*") ("use C.*\n", "") "a type's use, if it is given again" in
+  let e = assertEq (left "infixl 6 <+>, <->\n" "infixr 5 <+>", left "instance T (L I) where\n  a = 1\ninstance T (L B) where\n  a = 1\n" "instance T (L B) where\n  a = 2", left "module M where\n  a = 1\n" "module M where\n  a = 2") ("infixl 6 <->\n", "instance T (L I) where\n  a = 1\n", "") "a fixity of one operator; an instance by its head; a module" in
+  let f = assertEq (writtenOf (items "f : A -> A\ng = 1\n-- so\nf x = x\ndata C = R\nuse C.*\n") "f", writtenOf (items "data C = R\nuse C.*\n") "C", writtenOf (items "g = 1\n") "f") ("f : A -> A\n-- so\nf x = x", "data C = R\nuse C.*", "") "all of it, wherever it is" in
+  let g = assertEq (V.map setOut ["    f : A\n    f = 1", "f : A\n    f = 1", "f x =\n  x", "  1 + 2", "f = 1"]) ["f : A\nf = 1", "f : A\nf = 1", "f x =\n  x", "1 + 2", "f = 1"] "what all of it is set in by" in
   assertEq (left "trait T (a : Type) where\n  size : a -> Int\n" "size = 1") "trait T (a : Type) where\n  size : a -> Int\n" "a method is its trait's"
