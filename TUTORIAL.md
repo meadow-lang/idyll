@@ -236,8 +236,8 @@ The checker does the marking. A definition has to be yours, with no goals
 left; it has to have the type asked for, as the checker compares types;
 and some tests are run on it. What else is in your session doesn't get in
 the way, unless the definition uses it. A proof that leans on
-`@terminating`, on an instance that uses itself, or on a native such as
-`arrayGet`, whose type the checker takes on trust, proves nothing, and isn't
+`@terminating`, on an instance that uses itself, or on one of the array
+natives, whose types the checker takes on trust, proves nothing, and isn't
 accepted. An answer that is a type is compared the same way, so a type
 that computes to the one wanted is as good as it, and a different universe
 is not. Entering a definition of the exercise's name checks it at once,

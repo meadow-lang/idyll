@@ -1477,9 +1477,9 @@ reached:
   magic n` checks, and gives a `Void`. `Compiled.terminating` says which of
   Std's are taken on trust;
 - a native that takes a type is turned down in a proof (an exercise no test
-  runs, or whose type has an `Eq`, a `Dec` or a `Void`): its type is a
-  declaration, and `arrayGet` past the end, or `Std.Collections.MArray`'s
-  `read` over the natives under it, is a value of any type at all. One that
+  runs, or whose type has an `Eq`, a `Dec` or a `Void`), however it is come
+  by (`Std.Collections.MArray`'s `read` is made of some). Its type is a
+  declaration, and one that can fail is a value of any type at all. One that
   takes no type gives an `Int` or the like, which proves nothing false.
 
 The session's `learning` input says where the course is: the lesson open
