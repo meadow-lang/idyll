@@ -16,7 +16,9 @@
 
 use Std.Collections.Vector as V
 use Std.String as S
-use Std.Char as Ch
+use Std.Maybe as M
+use Idyll.Items as I
+use Idyll.Items (Item, ItemKind)
 
 -- What an exercise asks for.
 @pub data Kind = Define | Fix | Predict
@@ -552,7 +554,7 @@ use Std.Char as Ch
           hints =
             [
               "The error says `n` has grade 0 but is used once: erased, it isn't there to give back.",
-              "Give the binder a grade that lets it be used: `{n : [] Nat}`."
+              "Give the binder a grade that lets it be used: `{n : [] Nat}`. Keep `{a : Type}` written after it: `{n}` takes the first implicit argument, and an `a` bound for you would come before `n`."
             ],
           solution = "len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = n",
           wrong = "len : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = n",
@@ -908,7 +910,10 @@ use Std.Char as Ch
           "goes below zero can ask for one: `(p : [0] LTE m n)`. An erased argument",
           "never decides which equation runs, but it can be passed on where an",
           "erased one is wanted (`lteDown p : LTE m n`, from `LTE (S m) (S n)`),",
-          "and its type still rules cases out."
+          "and its type still rules cases out. That takes an `impossible`, where",
+          "`head` could leave its case out: a `Nil` of length `S n` is ruled out as",
+          "soon as it is matched, but `Z` and `S m` are both good `Nat`s. Only `p`",
+          "can't be, and the checker looks at that when it is told to."
         ],
       example = "",
       exercise =
@@ -1001,8 +1006,13 @@ use Std.Char as Ch
   in
   if S.isEmpty line then lines else V.pushBack lines line
 
--- An answer as it is compared with a word: its spaces and case aside.
-@pub fun plainAnswer (text : String) : String = S.join " " (V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.toLower (S.trim text))))
+-- An answer as it is compared with a word: its spaces and case aside, and
+-- a full stop at its end.
+@pub fun plainAnswer (text : String) : String = withoutStop (spaced text)
+
+fun withoutStop (text : String) : String = if S.endsWith "." text then S.slice text 0 (S.byteLength text - 1) else text
+
+fun spaced (text : String) : String = S.join " " (V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.toLower (S.trim text))))
 
 -- The lessons a part has, by index.
 @pub fun lessonsOf (part : Int) : [Int] =
@@ -1019,114 +1029,39 @@ use Std.Char as Ch
 
 fun distinctNames (xs : [String]) : [String] = V.foldl (\acc x -> if V.elem x acc then acc else V.pushBack acc x) [] xs
 
--- Names a course never declares: what is called by these names is checked
--- by type alone, and each can end anything when it fails, so a proof that
--- uses one proves nothing (an `arrayGet` past the end is any type at all).
-@pub def partialNatives : [String] = ["arrayGet", "arraySet", "arraySlice", "arrayPop"]
+-- --- what a lesson uses, and what a session has ------------------------------------
 
--- --- declarations, as text ------------------------------------------------------
+-- What a session, its items `there`, has of something a lesson uses: none
+-- of it, all of it, part of it (the `use` is missing), with what is still
+-- to declare; or something else by its name.
+@pub data Had = Nothing | Same | Part String | Other
 
--- A program's top-level declarations, in order: each its key (`keyOf`) and
--- its text, with the attributes and comments just above it. The lines of
--- one declaration -- a signature and its equations, or a data type and
--- the `use T.*` after it -- are one declaration, as are the lines set in
--- under them.
+@pub fun had (there : [Item]) (g : Given) : Had =
+  let own = M.unwrapOr [] (I.itemsIn g.source) in
+  let theirs = I.saidOfName there g.name in
+  if V.isEmpty theirs then Had.Nothing
+  else if theirs != I.saidOfName own g.name then Had.Other
+  else
+    let uses = \items -> V.filter (\(it : Item) -> it.kind == ItemKind.Use) items in
+    let have = V.map (\(it : Item) -> I.wordsOf it.source) (uses there) in
+    match V.filter (\(it : Item) -> not (V.elem (I.wordsOf it.source) have)) (uses own) with
+    | [] -> Had.Same
+    | missing -> Had.Part (S.trimEnd (I.sourceOf missing))
+
+-- The declarations of a text, in order, each its name and its source: a
+-- definition's signature and equations together, and a type's with its
+-- `use T.*`, where one comes after the other. Nothing, if it does not
+-- parse.
 @pub fun declarationsOf (text : String) : [(String, String)] =
-  let step =
-    \acc line ->
-      match acc with
-      | (done, pending) ->
-          let top = not (S.isEmpty line) and not (S.startsWith " " line) and not (S.startsWith "\t" line) in
-          let n = V.len done in
-          if not top then
-            (match V.last done with
-             | Just (k, t) -> (V.pushBack (V.take done (n - 1)) (k, t ++ "\n" ++ line), pending)
-             | None -> (done, if S.isEmpty line then pending else V.pushBack pending line))
-          else if S.startsWith "@" line or S.startsWith "--" line then (done, V.pushBack pending line)
-          else
-            let key = keyOf line in
-            match V.last done with
-            | Just (k, t) ->
-                if k == key and V.isEmpty pending then (V.pushBack (V.take done (n - 1)) (k, t ++ "\n" ++ line), [])
-                else (V.pushBack done (key, S.join "\n" (V.pushBack pending line)), [])
-            | None -> (V.pushBack done (key, S.join "\n" (V.pushBack pending line)), [])
-  in
-  fst (V.foldl step ([], []) (S.split "\n" text))
+  V.foldl
+    (\acc (it : Item) ->
+      let key = V.getOr "" it.names 0 in
+      match V.last acc with
+      | Just (k, t) if k == key or it.kind == ItemKind.Comment -> V.pushBack (V.take acc (V.len acc - 1)) (k, t ++ it.source)
+      | _ -> if it.kind == ItemKind.Comment then acc else V.pushBack acc (key, it.source))
+    []
+    (M.unwrapOr [] (I.itemsIn text))
 
--- What a top-level line is about: a signature's or an equation's name, a
--- data type's, or, for `use T.*`, the type `T`, whose constructors it
--- brings in.
-@pub fun keyOf (line : String) : String =
-  let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.trim line)) in
-  let first = V.getOr "" words 0 in
-  if first == "data" or first == "record" then nameIn (V.getOr "" words 1)
-  else if first == "use" then
-    (let p = V.getOr "" words 1 in if S.endsWith ".*" p then S.slice p 0 (S.byteLength p - 2) else "use " ++ p)
-  else nameIn first
-
--- The name a word starts with: up to a `:` or `(`; an operator's `(++)` as
--- it is.
-fun nameIn (word : String) : String =
-  if S.startsWith "(" word then word
-  else S.fromChars (V.takeWhile (\c -> Ch.isAlphaNum c or c == '_' or c == '\'') (S.chars word))
-
--- The names an entry declares: each top-level line that is a signature, an
--- equation (with a `=` of its own, or `impossible`), or a data type. An
--- expression that starts with a name declares nothing.
-@pub fun declaredBy (text : String) : [String] =
-  let declaring =
-    \line ->
-      let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " line) in
-      let first = V.getOr "" words 0 in
-      let top = not (S.isEmpty line) and not (S.startsWith " " line) and not (S.startsWith "\t" line) in
-      top and not (S.startsWith "@" line) and not (S.startsWith "--" line) and not (V.elem first ["let", "case", "if", "use", "\\"])
-        and (first == "data" or first == "record" or V.getOr "" words 1 == ":" or S.endsWith ":" first or definesWith line or V.last words == Just "impossible")
-  in
-  V.foldl (\acc line -> (let k = keyOf line in if declaring line and not (S.isEmpty k) and not (V.elem k acc) then V.pushBack acc k else acc)) [] (S.split "\n" text)
-
--- Whether a line has a `=` of its own, not one of an operator's (`==`,
--- `<=`, `=>`).
-@pub fun definesWith (line : String) : Bool =
-  let cs = S.chars line in
-  let n = V.len cs in
-  let operator = \c -> c == '=' or c == '<' or c == '>' or c == '/' or c == '!' or c == ':' or c == '|' in
-  V.any
-    (\i ->
-      V.getOr ' ' cs i == '=' and not (i > 0 and operator (V.getOr ' ' cs (i - 1))) and not (i + 1 < n and operator (V.getOr ' ' cs (i + 1))))
-    (V.range 0 n)
-
--- The words of a text that could be names.
-@pub fun wordsIn (text : String) : [String] =
-  let flush = \acc now -> if V.isEmpty now then acc else V.pushBack acc (S.fromChars now) in
-  let (words, last) =
-    V.foldl
-      (\acc c -> match acc with | (ws, now) -> if Ch.isAlphaNum c or c == '_' or c == '\'' then (ws, V.pushBack now c) else (flush ws now, []))
-      ([], [])
-      (S.chars text)
-  in
-  flush words last
-
--- The declarations `names` reach: theirs, and those theirs name, and so on.
--- A data type is named by its constructors as well as by its name.
-@pub fun reachedFrom (names : [String]) (decls : [(String, String)]) : [(String, String)] =
-  let aliases =
-    \d -> match d with
-      | (k, t) -> if V.any (\line -> S.startsWith "data " line) (S.split "\n" t) then V.pushBack (V.filter (\w -> Ch.isUpper (V.getOr ' ' (S.chars w) 0)) (wordsIn t)) k else [k]
-  in
-  let rec grow wanted taken =
-    let more = V.filter (\i -> not (V.elem i taken) and V.any (\a -> V.elem a wanted) (aliases (V.getOr ("", "") decls i))) (V.range 0 (V.len decls)) in
-    if V.isEmpty more then taken
-    else grow (V.append wanted (V.concatMap (\i -> wordsIn (snd (V.getOr ("", "") decls i))) more)) (V.append taken more)
-  in
-  let taken = grow names [] in
-  V.concatMap (\i -> if V.elem i taken then [V.getOr ("", "") decls i] else []) (V.range 0 (V.len decls))
-
--- `text` without the declarations of `names` (`declarationsOf`), their
--- attributes and comments with them.
-@pub fun withoutDeclarations (names : [String]) (text : String) : String =
-  let kept = V.filter (\d -> not (V.elem (fst d) names)) (declarationsOf text) in
-  if V.isEmpty kept then "" else S.join "\n" (V.map snd kept) ++ "\n"
-
--- A text with its spaces and line breaks made one space each: two sources
--- alike but for how they are set out are the same.
-@pub fun spacedOut (text : String) : String = S.join " " (V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.join " " (S.split "\n" (S.join "" (S.split "\r" text))))))
+-- The names a text declares, as the parser reads it; none, if it does not
+-- parse.
+@pub fun declaredBy (text : String) : [String] = I.definedIn (M.unwrapOr [] (I.itemsIn text))
