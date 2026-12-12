@@ -31,7 +31,7 @@ use Strata.Eval (force, apply, eval, quote, toPoly)
 use Strata.Unify (sortOf)
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
-use Idyll.Elab (checkType, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
+use Idyll.Elab (checkType, generalise, beforeSig, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -399,11 +399,14 @@ fun domPlaces (h : HirArena) (t : HirExpr) : [Meta] =
   | _ -> []
 
 fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (ctor : String) (sig : HirExpr) (indices : Int) : (Core, Int, Int, [(Int, Value)]) ! { St s | e } =
+  let before = beforeSig tc in
   let (sigC0, _) = checkType tc params sig in
   let whole = metaHirExpr (hirOf tc) sig in
   -- the fields it gives no grade are linear, as a list of fields is
-  let sigC = linearFields (hirOf tc) sig sigC0 in
-  let sigV = eval tc params.env sigC in
+  let sigC1 = linearFields (hirOf tc) sig sigC0 in
+  let (sigC, sigV) = generalise tc params sig sigC1 before in
+  -- (a type it was generalised over is written nowhere but the signature)
+  let extra = V.replicate (piCount sigC - piCount sigC1) whole in
   let (binders, last) = walk tc (X.types params) [] sigV in
   let n = V.len d.params in
   let rigidAt = \e l -> match e with | Elim.App (Value.Rigid k _ []) -> k == l | _ -> False in
@@ -429,7 +432,7 @@ fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (cto
   in
   let laterImplicit = V.any (\b -> match b with | (_, icit, _, _, _) -> icit == Icit.Implicit) (V.drop binders implicit) in
   let w = if not erased or laterImplicit then T.errorAt tc whole "CtorImplicit" [] [ctor] else () in
-  let places = domPlaces (hirOf tc) sig in
+  let places = V.append extra (domPlaces (hirOf tc) sig) in
   let w2 =
     V.foldl
       (\acc bi ->
@@ -460,6 +463,12 @@ fun linearFields (h : HirArena) (sig : HirExpr) (core : Core) : Core =
       let g = if M.isNone ann and icit == Icit.Explicit then C.grade G.one else grade in
       Core.Pi name i g inType dom (linearFields h cod c)
   | _ -> core
+
+-- How many binders a type starts with.
+fun piCount (c : Core) : Int =
+  match c with
+  | Core.Pi _ _ _ _ _ cod -> 1 + piCount cod
+  | _ -> 0
 
 -- --- effects -------------------------------------------------------------------------
 
@@ -507,7 +516,9 @@ fun linearFields (h : HirArena) (sig : HirExpr) (core : Core) : Core =
             (\c2 io ->
               match io with
               | (index, OpDecl.OpDecl at x opTy many) ->
-                  let (sigC, _) = checkType tc params opTy in
+                  let before = beforeSig tc in
+                  let (sigC0, _) = checkType tc params opTy in
+                  let (sigC, _) = generalise tc params opTy sigC0 before in
                   (match withRow sigC 0 label with
                    | None ->
                        let w = match sigC with | Core.Error -> () | _ -> T.errorAt tc at "OpSignature" [] [H.textOf x] in
