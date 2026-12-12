@@ -979,6 +979,7 @@ def compilerSources : [String] =
     includeStr "Handlers.mw",
     includeStr "Harness.mw",
     includeStr "Interface.mw",
+    includeStr "Items.mw",
     includeStr "Layout.mw",
     includeStr "Lex.mw",
     includeStr "Link.mw",
@@ -1005,6 +1006,7 @@ def compilerSources : [String] =
     includeStr "Syntax.mw",
     includeStr "Tactic.mw",
     includeStr "Tour.mw",
+    includeStr "Trust.mw",
     includeStr "Typer.mw",
     includeStr "Workspace.mw",
     includeStr "World.mw"
