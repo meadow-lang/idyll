@@ -58,7 +58,7 @@ pow2 n = if n < 1 then 1 else 2 * pow2 (n - 1)
 
 -- The last element, or `d` if there is none.
 aLast : {a : Type} -> (d : a) -> (xs : Array a) -> a
-aLast d xs = arrayGetOr d xs (arrayLen xs - 1)
+aLast d xs = if arrayLen xs == 0 then d else arrayGetOr d xs (arrayLen xs - 1)
 
 aInit : {a : Type} -> (xs : Array a) -> Array a
 aInit xs = arraySlice xs 0 (arrayLen xs - 1)

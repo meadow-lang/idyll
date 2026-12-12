@@ -18,6 +18,24 @@ fn value(src: &str) -> String {
     }
 }
 
+/// The same, on Silo, as native code.
+fn value_on_silo(src: &str) -> String {
+    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::meadow::Runtime::Silo);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    match out.evaluation {
+        Some(Evaluation::Value(v)) => v,
+        other => panic!("{src}\nran on Silo to {other:?}"),
+    }
+}
+
+/// A program's value on Glade and on Silo, which must be the one value.
+fn value_on_both(src: &str) -> String {
+    let glade = value(src);
+    assert_eq!(value_on_silo(src), glade, "{src}");
+    glade
+}
+
 /// What a program prints, running its `main`.
 fn printed(src: &str) -> String {
     let out = pipeline::run(src, &OPTS);
@@ -239,9 +257,69 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
     assert!(rejected(forged).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(forged));
     let oh = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 So.Oh\n";
     assert!(rejected(oh).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(oh));
-    // nor can the native be declared without its proof
-    let native = "@native\narrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> a\n\n1\n";
-    assert!(rejected(native).iter().any(|m| m.contains("does not fit")), "{:?}", rejected(native));
+    // nor can a program declare the native again, with a type of its own
+    for ty in [
+        "arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> a",
+        "arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] ()) -> a",
+        "marrayGet : {a : Type} -> Array a -> Int -> a",
+        "arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void",
+    ] {
+        let src = format!("data Void\n\n@native\n{ty}\n\n1\n");
+        assert_eq!(rejected(&src), ["@native is for the prelude and Std"], "{src}");
+    }
+}
+
+#[test]
+fn a_bounds_proof_is_written_out_where_the_numbers_are() {
+    let two = "two : (ok : [0] InBounds 1 3) -> Int\ntwo ok = 5\n\n";
+    assert_eq!(value(&format!("{two}two (InBounds.InBounds So.Oh So.Oh)")), "5");
+    // half of one, where half is known
+    assert_eq!(value("from0 : (n : Int) -> (hi : [0] So (intLt 0 n)) -> InBounds 0 n\nfrom0 n hi = InBounds.InBounds So.Oh hi\n\n1"), "1");
+    let past = "two : (ok : [0] InBounds 5 3) -> Int\ntwo ok = 5\n\ntwo (InBounds.InBounds So.Oh So.Oh)\n";
+    assert_eq!(rejected(past), ["type mismatch"]);
+    let unknown = "f : (n : Int) -> InBounds 0 n\nf n = InBounds.InBounds So.Oh So.Oh\n\n1\n";
+    assert_eq!(rejected(unknown), ["type mismatch"]);
+}
+
+/// `g01` to `g07` of what an audit tried: a read, or a division, waiting
+/// for its proof.
+#[test]
+fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
+    let part = "part : {b : Type} -> (ys : Array b) -> (d : b) -> (i : Int) -> (f : ((ok : [0] InBounds i (arrayLen ys)) -> b)) -> b\n\
+                part ys d i f = case arrayIndex ys i of\n  Just ok -> f ok\n  Nothing -> d\n\n\
+                xs : Array Int\nxs = #[10; 20; 30]\n\n";
+    // the native, given all but the proof
+    assert_eq!(value_on_both(&format!("{part}(part xs 0 2 (arrayAt xs 2), part xs 0 3 (arrayAt xs 3), part xs 0 (0 - 1) (arrayAt xs (0 - 1)))")), "(30, 0, 0)");
+    // and held in a variable, on the way to one
+    let held = "v : Int -> Int\nv i = let f = arrayAt xs i in case arrayIndex xs i of\n  Just ok -> f ok\n  Nothing -> 0 - 1\n\n";
+    assert_eq!(value_on_both(&format!("{part}{held}(v 1, v 9)")), "(20, -1)");
+    // a lambda of one
+    let lambda = "via : Int -> Int\nvia i = part xs 7 i (\\(ok : [0] InBounds i (arrayLen xs)) -> arrayAt xs i ok)\n\n";
+    assert_eq!(value_on_both(&format!("{part}{lambda}(via 1, via 3)")), "(20, 7)");
+    // the element is whatever the array holds
+    let floats = "fl : Array Float\nfl = #[1.5; 2.5]\n\nss : Array String\nss = #[\"a\"; \"bc\"]\n\n";
+    assert_eq!(
+        value_on_both(&format!("{part}{floats}(part fl 0.0 1 (arrayAt fl 1), part fl 0.0 2 (arrayAt fl 2), part ss \"none\" 1 (arrayAt ss 1), part ss \"none\" 2 (arrayAt ss 2))")),
+        "(2.5, 0.0, \"bc\", \"none\")"
+    );
+    // anything else that needs a proof: a division, in a function or a
+    // lambda, whose argument is all that is left
+    let division = "app : (b : Bool) -> (h : ((p : [0] So b) -> Int)) -> Int\napp b h = case holds b of\n  Just p -> h p\n  Nothing -> 0 - 1\n\n\
+                    by : (x : Int) -> (y : Int) -> (p : [0] So (y != 0)) -> Int\nby x y p = x / y\n\n";
+    assert_eq!(value_on_both(&format!("{division}(app (2 != 0) (by 4 2), app (0 != 0) (by 4 0), app (0 != 0) (\\(p : [0] So (0 != 0)) -> 4 / 0))")), "(2, -1, -1)");
+    // and one with an effect does it each time it is applied, not once
+    // before
+    let effect = "app : (h : [] ((p : [0] Int) -> Int ! Console)) -> Int ! Console\napp h = let u = putStr \"before \" in h 1 + h 2\n\n\
+                  f : (p : [0] Int) -> Int ! Console\nf p = let u = putStr \"ran \" in 1\n\n";
+    let said = printed(&format!("{effect}main : () -> () ! Eff\nmain () = let a = printInt (app f) in printInt (app (\\(p : [0] Int) -> let u = putStr \"lam \" in 1))\n"));
+    assert_eq!(said, "before ran ran 2\nbefore lam lam 2\n");
+}
+
+#[test]
+fn an_array_read_with_a_default_is_total_on_every_runtime() {
+    let src = "xs : Array Int\nxs = #[4; 5]\n\nf : Int -> Int\nf i = arrayGetOr 9 xs i\n\ng : (h : Int -> Int) -> Int\ng h = h 0 * 100 + h (0 - 1) * 10 + h 1\n\n\
+               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.bytesGetOr 3 xs (0 - 1))";
+    assert_eq!(value_on_both(src), "(4, 5, 9, 9, 9, 495, 9, 3)");
 }
 
 #[test]
@@ -337,6 +415,20 @@ fn rrb_vectors() {
     assert_eq!(value(&format!("{v}isEmpty (drop (fromList #[1, 2]) 2)")), "True");
     assert_eq!(value(&format!("{v}toList (takeWhile (\\(x : [] Int) -> x < 3) (fromList #[1, 2, 3, 1]))")), "1 :: 2 :: Nil");
     assert_eq!(value(&format!("{v}toList (concat (fromList #[fromList #[1, 2], fromList #[3]]))")), "1 :: 2 :: 3 :: Nil");
+}
+
+#[test]
+fn a_vector_is_drained_from_either_end() {
+    // each length a shape of its own: a buffer and no tree, whole chunks,
+    // a chunk more. Every element comes out, in order, once
+    let drained = "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\n\n\
+                   front : (v : Vector Int) -> (i : Int) -> Bool ! Div\n\
+                   front v i = case V.get v 0 of\n  Nothing -> V.len v == 0 and i == 0\n  Just x -> x == 100 - i and V.len v == i and front (V.popFront v) (i - 1)\n\n\
+                   back : (v : Vector Int) -> (i : Int) -> Bool ! Div\n\
+                   back v i = case V.last v of\n  Nothing -> V.len v == 0 and i == 0\n  Just x -> x == 99 + i and V.len v == i and back (V.popBack v) (i - 1)\n\n\
+                   both : Int -> Bool ! Div\nboth n = front (V.range (100 - n) 100) n and back (V.range 100 (100 + n)) n\n\n\
+                   (both 1, both 32, both 33, both 64, both 65, both 70, both 100, both 1100)";
+    assert_eq!(value_on_both(drained), "(True, True, True, True, True, True, True, True)");
 }
 
 #[test]

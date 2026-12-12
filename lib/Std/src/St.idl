@@ -1,5 +1,5 @@
--- State changed in place, as Meadow's `Std.St`, made linear rather than an
--- effect:
+-- State threaded through a computation, as Meadow's `Std.St`, but as a
+-- value rather than an effect:
 --
 --   use Std.St as St
 --
@@ -7,14 +7,16 @@
 --   sumTo n = St.value (St.forRange 1 (n + 1) (\(i : [] Int) (r : St.StRef Int) -> St.modifyRef r (\(t : [] Int) -> t + i)) (St.newRef 0))
 --
 -- `sumTo` changes a cell, and its type says nothing about it. Meadow's
--- `runSt` sees to that with a state type no result may mention; here a cell
--- (`StRef`) and an array (`StArray`, the mutable array of
--- `Std.Collections.MArray`) are linear instead: each operation takes the
--- one there is and gives it back, so nothing else ever holds it, nobody can
--- see it change, and there is no `runSt` to say where it ends. A read gives
--- back what it read in a box, `a []`, to use as often as wanted, beside the
--- cell or array, to go on with: `case St.getRef r of (b, r2) -> let [x] = b
--- in ..`.
+-- `runSt` sees to that with a state type no result may mention; here each
+-- operation takes the cell or array there is and gives back the one to go
+-- on with. An array (`StArray`, the mutable array of
+-- `Std.Collections.MArray`) is linear: nothing else ever holds it, so it is
+-- written in place, nobody can see it change, and there is no `runSt` to
+-- say where it ends. A cell (`StRef`) is a value like any other, and
+-- `setRef` gives a new one: whoever still has the old one has what it held.
+-- A read gives back what it read in a box, `a []`, to use as often as
+-- wanted, beside the cell or array, to go on with: `case St.getRef r of
+-- (b, r2) -> let [x] = b in ..`.
 --
 -- A cell that is shared, held in many places at once, is `Std.Ref`'s.
 
@@ -27,9 +29,9 @@ use Std.Collections.Vector (Vector)
 
 -- --- cells -------------------------------------------------------------------
 
--- A cell no one else holds: what it holds, boxed. (Not a place in a
--- mutable array, as it was: an array's read checks its index, and a cell's
--- read cannot fail, since a cell always holds its one value.)
+-- A cell: what it holds, boxed. (Not a place in a mutable array: an
+-- array's read checks its index, and a cell's cannot fail, since a cell
+-- always holds its one value.)
 @pub
 data StRef a = StRef (a [])
 

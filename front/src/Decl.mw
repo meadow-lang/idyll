@@ -565,6 +565,18 @@ fun native (name : String) : Maybe (Bool, Int) =
   -- an operation on numbers of one type (see `Num`)
   | None -> M.map (\p -> (False, N.arity (fst p))) (N.ofName name)
 
+-- The natives a program declares itself, which only the prelude and Std
+-- may: each is an error, and a name of no type that is known.
+@pub fun foreignNatives (tc : Checker s) (ctx : Ctx) (rows : [HirNative]) : Ctx ! { St s | e } =
+  V.foldl
+    (\c row ->
+      match nativeOf (hirOf tc) row with
+      | NativeDecl.NativeDecl at x _ ->
+          let w = T.errorAt tc at "NativeOutsideStd" [] [H.textOf x] in
+          declareConstant tc c x Value.Error)
+    ctx
+    rows
+
 -- The natives of one kind: the types, or the operations. A name that is
 -- no native is reported with the operations.
 @pub fun declareNatives (tc : Checker s) (ctx : Ctx) (rows : [HirNative]) (types : Bool) : Ctx ! { St s | e } =

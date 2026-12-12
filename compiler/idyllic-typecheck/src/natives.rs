@@ -34,9 +34,18 @@ pub struct NativeInfo {
 }
 
 impl Checker {
+    /// The natives a program declares itself, which only the prelude and
+    /// Std may: each is an error, and a name of no type that is known.
+    pub(super) fn foreign_natives(&mut self, ctx: &Ctx, natives: &[&hir::NativeDecl]) -> Ctx {
+        natives.iter().fold(ctx.clone(), |ctx, n| {
+            self.error(n.id, TypeErrorKind::NativeOutsideStd(n.name.text.clone()));
+            self.declare_constant(&ctx, &n.name, Rc::new(Value::Error))
+        })
+    }
+
     /// Declare the natives of one kind: the types, or the operations.  A
     /// name that is no native is reported with the operations.
-    pub(super) fn declare_natives(&mut self, ctx: &Ctx, natives: &[hir::NativeDecl], types: bool) -> Ctx {
+    pub(super) fn declare_natives(&mut self, ctx: &Ctx, natives: &[&hir::NativeDecl], types: bool) -> Ctx {
         let mut ctx = ctx.clone();
         for n in natives {
             let Some(native) = Native::from_name(&n.name.text) else {
