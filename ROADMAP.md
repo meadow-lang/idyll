@@ -1688,3 +1688,12 @@ Not in Meadow, but they will come up along the way:
   used without limit, which an operation resumed at most once forbids.
   Inferring the tightest grade of each binder (*Grades suggested, not
   demanded*, above) would answer it.
+- **Rough edges a course on dependent types found** (2026-12-12), fixed in
+  both compilers, each with a test and a corpus entry:
+  - a case no equation covers was missing even where the type of a later
+    argument has no constructor for it.
+  - an auto-bound variable whose type nothing says left a metavariable
+    unsolved: its type is now bound in front of it, as `{a : Type}`.
+  - an equation that matches nothing was "unreachable", covered by the cases
+    before it, though there were none.
+  - `rewrite` took only a proof with a variable on one side (front/ only).

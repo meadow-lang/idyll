@@ -1669,3 +1669,164 @@ careful : (n : Int) -> Bool ! Div
 careful n = n < 0 and loop n
 
 (safe 1, careful 1, True and False or True, 1 < 2 and 2 < 3, 1 `plus` 2 `times` 3, (`plus` 10) 5, (10 `plus`) 1)
+%%%
+data Nat = Z | S Nat
+
+use Nat.*
+
+data LTE : Nat -> Nat -> Type where
+  LTEZero : LTE Z n
+  LTESucc : LTE n m -> LTE (S n) (S m)
+
+use LTE.*
+
+-- no equation for `Z (S m) _`: `LTE (S m) Z` has no constructor it can be
+minus : (n m : Nat) -> LTE m n -> Nat
+minus n Z LTEZero = n
+minus (S n) (S m) (LTESucc q) = minus n m q
+
+-- and one a constructor of the third argument could be is missing
+lacking : (n m : Nat) -> LTE m n -> Nat
+lacking n Z LTEZero = n
+
+minus (S (S (S Z))) (S Z) (LTESucc LTEZero)
+%%%
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+use Eq.*
+
+data Void
+
+-- no value matches `Refl` here, and no equation before it covers it
+zeroNotSucc : Eq Z (S n) -> Void
+zeroNotSucc Refl = zeroNotSucc Refl
+
+said : Eq Z (S n) -> Void
+said Refl impossible
+
+-- one the equation before it covers is unreachable
+covered : Nat -> Int
+covered _ = 1
+covered Z = 2
+
+covered Z
+%%%
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+
+use Eq.*
+
+-- the type of `x` and `y`, which nothing says, is bound in front of them
+sym : Eq x y -> Eq y x
+sym Refl = Refl
+
+trans : Eq x y -> Eq y z -> Eq x z
+trans Refl Refl = Refl
+
+-- (named so as not to be `a` or `b`)
+swapped : Eq a b -> Eq b a
+swapped p = sym p
+
+data NonEmpty : {a : Type} -> List a -> Type where
+  IsNonEmpty : NonEmpty (x :: xs)
+
+use NonEmpty.*
+
+first : (xs : List a) -> NonEmpty xs -> a
+first (x :: _) IsNonEmpty = x
+
+(trans (sym (Refl : Eq True True)) Refl, first (5 :: Nil) IsNonEmpty)
+%%%
+data Ok : Bool -> Type where
+  Yes : Ok True
+use Ok.*
+
+-- a local signature still waiting for what its number is, and one that is not
+g : Int -> Int
+g k =
+  let h : (p : [] Ok (n < 3)) -> Int
+      h p = k
+   in h {2} Yes
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+
+turned : Int -> Eq True True
+turned k =
+  let sym : Eq x y -> Eq y x
+      sym Eq.Refl = Eq.Refl
+   in sym Eq.Refl
+
+(g 4, turned 1)
+%%%
+data Nat = Z | S Nat
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+use Eq.*
+
+-- the type of `x` is the lambda's to find, not `g`'s to bind
+f = \x ->
+  let g : Eq x y -> Int
+      g p = 1
+   in x + 1
+
+f 2
+%%%
+data Nat = Z | S Nat
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+use Eq.*
+
+-- which would otherwise prove anything
+wrong : Eq Z (S Z)
+wrong = (\x ->
+  let g : Eq x y -> Int
+      g p = 1
+   in x) Z
+
+wrong
+%%%
+data Nat = Z | S Nat
+use Nat.*
+
+data LTE : Nat -> Nat -> Type where
+  LTEZero : LTE Z n
+  LTESucc : LTE n m -> LTE (S n) (S m)
+use LTE.*
+
+-- an equation after others that matches nothing is not covered by them
+f : (n : Nat) -> LTE n Z -> Int
+f Z _ = 1
+f (S n) (LTESucc q) = 2
+
+-- and one that they do cover is
+g : (n : Nat) -> LTE Z n -> Int
+g Z LTEZero = 1
+g (S n) _ = 2
+g (S (S n)) LTEZero = 3
+
+(f Z LTEZero, g (S Z) LTEZero)
+%%%
+data Nat = Z | S Nat
+use Nat.*
+
+data LTE : Nat -> Nat -> Type where
+  LTEZero : LTE Z n
+  LTESucc : LTE n m -> LTE (S n) (S m)
+use LTE.*
+
+-- a case that cannot happen is not held to what the others use
+keep : (n m : Nat) -> (x : [1] Int) -> (p : [1] LTE m n) -> (Int, LTE m n)
+keep n Z x LTEZero = (x, LTEZero)
+keep (S n) (S m) x (LTESucc q) = (x, LTESucc q)
+
+keep (S Z) (S Z) 4 (LTESucc LTEZero)
