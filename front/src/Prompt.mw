@@ -147,7 +147,9 @@ fun ran (on : Bool) (program : String) (earlier : Int) prelude std =
   let before = if earlier == 0 then [] else (match declaredIn (S.slice program 0 earlier) prelude std with | (ds, _) -> V.map (\d -> match d with | (_, n, _) -> n) ds) in
   let shown = \p e ds -> drawnIn on p e ds in
   match preparedProgram program prelude std with
-  | Err ds -> (shown program earlier ds, False)
+  -- (what does not parse: the first thing wrong with it, as the rest is the
+  -- parser finding its way again)
+  | Err ds -> (shown program earlier (V.take ds 1), False)
   | Ok (m, deps, renaming) ->
       if not (V.isEmpty renaming) then (shown program earlier renaming, False)
       else
@@ -2183,6 +2185,11 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let a = assertEq (V.map waits ["foo = 3\n:check", "foo = 3\n:nosuch", "foo = 3\n  :: Nil"]) [False, True, True] "no empty line is wanted after one" in
   let b = assertEq (S.contains "That's it" hint, S.contains "Hint 1 of 2" hint) (True, True) "entered, and the command run" in
   assertEq (S.contains "foo : Int" later, S.contains "type `:edit` again" later) (True, True) "or said to be for a line of its own"
+
+@test fun aParseErrorIsSaidOnce () =
+  let db = batchSession () in
+  let said = enteredAs db "f : Int -> Int\nf x = = = x\ng : Int\ng = )" in
+  assertEq (V.length (S.split "Error:" said), S.contains "entry:2:" said) (2, True) "the first thing wrong, not every thing after it"
 
 @test fun aQuestionTakesAnAnswerHoweverItIsPut () =
   let two = answersWith ["2", "two"] ["three", "not"] in
