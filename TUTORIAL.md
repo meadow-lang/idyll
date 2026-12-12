@@ -1991,11 +1991,15 @@ get : Array Int -> Int -> Int
 
 The proof is erased, so `arrayAt` reads with no check at run time: the
 only test is the one the program made. A proof for one index, or one
-array, is no proof for another; the types tell them apart.
+array, is no proof for another; the types tell them apart. Until it is
+given the proof, `arrayAt xs i` is a function like any other, and reads
+nothing.
 
 `Array` and its operations are declared in the prelude as **natives**:
 `@native`, on a signature with no equations, declares something each
-back end implements itself, so the declaration is only its type.
+back end implements itself, so the declaration is only its type. That
+type is taken at its word, so only the prelude and the standard library
+may declare one: in a program, `@native` is an error.
 
 | Native | Type (all `{a : Type} -> ..`) |
 | --- | --- |
@@ -2511,7 +2515,23 @@ uses one, and a program may have it at the top: that is what running it
 might do.
 
 A definition that isn't a function says it with its type,
-`total : Int ! Div`.
+`total : Int ! Div`. It is worked out once, before whatever uses it, and
+may never have a value, so what uses it has its effects too, as if it were
+called there: a pure definition can't be made of one. With no signature
+its type shows what it was found to do:
+
+```
+> half = if 1 == 1 then 2 else (abort "odd" : Int)
+half : Int ! Abort
+> double : Int
+double = half + half
+
+Error: effects not allowed
+   │ ╰── this has the effects Abort, but its type allows none
+double : Int
+> half + half
+4 : Int
+```
 
 When a definition does end, for a reason the checker can't see, the
 attribute `@terminating` says so, on the line before its signature:
@@ -2555,9 +2575,10 @@ Error: an erased argument must be pure
    │ ╰── this has the effects Div, but it is never run, so they could not happen
 ```
 
-The same goes for an argument a result type depends on, and a `let`
-whose right-hand side has effects gives the types a variable, not its
-value. This is what makes it safe to rely on a proof no one looks at: an
+The same goes for an argument a result type depends on, and for anything
+that mentions a top-level definition with effects (see [Div](#div)). A
+`let` whose right-hand side has effects gives the types a variable, not
+its value. This is what makes it safe to rely on a proof no one looks at: an
 erased argument of type `Eq n m` is certainly `Refl`, because only total
 code can make one, and so a function can match on it without the proof
 being there at run time:
@@ -3409,7 +3430,7 @@ is nothing to install.
 | `Std.Log` | the prelude's `Log`, as Meadow's: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |
 | `Std.Ref` | shared mutable cells, as Meadow's: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
-| `Std.St` | state changed in place, as Meadow's but linear rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), and an array, `StArray a` (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
+| `Std.St` | state threaded through, as Meadow's but a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.State` | an effect: `get`, `put`, `modify`, and `runState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
@@ -4053,7 +4074,9 @@ Whatever has grade `0` is not just unused at run time, it is not
 argument, for one — is never evaluated, and a grade-`0` box is never
 filled. That is why such an argument has to be pure (see
 [Types are total](#types-are-total)): its effects would never happen.
-Nothing erased reaches Cut at all.
+Nothing erased reaches Cut at all. A function still waits for an erased
+argument, though: `\(p : [0] So (y != 0)) -> x / y` divides once it is
+given its proof, and not before.
 
 ```
 > (\(n : [0] Int) -> 5) (6 * 7)
@@ -4179,7 +4202,7 @@ input can still be checked.
 | `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted; also a pattern |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
-| `@native f : t` | something each back end implements, declared with its type: the prelude's arrays |
+| `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
 | `@terminating` | before a signature: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |

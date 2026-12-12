@@ -216,7 +216,11 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   both compilers (`Native::proofs`, `Decl.proofsOf`). `MArray`'s read is
   private to `Std.Collections.MArray`, whose `tryRead`, `readOr` and
   `read` (`Abort`) check; Std's arrays, vectors and maps read by proofs,
-  and stay pure. TUTORIAL.md, *Arrays* and *Types are total*;
+  and stay pure. An audit found what else a proof could lean on, fixed with it: a
+  top-level definition with effects has them in its type, so that a pure
+  one cannot be made of it; a function with only erased arguments to come
+  waits for them (its body ran at once); and only the prelude and Std may
+  declare a native. TUTORIAL.md, *Arrays* and *Types are total*;
   `docs/LOW.md` for how `Std.Low` takes the same proofs.
 - [x] **`@terminating`**, on a signature, vouches that a recursion ends that
   the checker cannot see ending (an index counting up to a length): it
@@ -850,9 +854,10 @@ and a `Map` built with one `Ord` is rejected when used with another.
   prelude's `Ref`, `newRef`, `getRef` and `setRef` are natives, Meadow's
   primitives, the only ones whose types end in an effect, `Mut`, which has
   no operations and so no handler; `Std.Ref` has Meadow's helpers.
-  `Std.St` is done too, linear: a cell (`StRef`, a one-place mutable
-  array) and an array (`StArray`, `MArray`), each operation giving it
-  back, and `forRange` and `while` threading it through; Meadow's tests of
+  `Std.St` is done too, linear: an array (`StArray`, `MArray`) and a cell
+  (`StRef`, a one-place mutable array at first; a box, and no longer
+  linear, since 2026-12-10, so that reading one cannot fail), each
+  operation giving it back, and `forRange` and `while` threading it through; Meadow's tests of
   it pass, rewritten to thread the state. `Compact` is specific to
   Meadow's garbage collector and is not ported.
 - [x] **Linear types** (Chris, 2026-10-28): `MArray` was linear only on

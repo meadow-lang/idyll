@@ -364,7 +364,8 @@ data So : Bool -> Type where              -- that a test came out True
 
 holds : (b : [1] Bool) -> Maybe (So b)    -- the proof, where it did
 
-data InBounds (i : Int) (n : Int) = InBounds (So (intLt (intSub 0 1) i)) (So (intLt i n))
+data InBounds (i : Int) (n : Int) : Type where
+  InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
 
 @native
 arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
@@ -378,7 +379,11 @@ of several; a proof is found by running the test (`holds`), and the
 branch where it came out `True` has it. A native may take such proofs
 after what it takes at run time, at grade `0`; both compilers erase them
 (`Native::proofs`, front/'s `Decl.proofsOf`), so the runtime's primitive
-is given what it always was.
+is given what it always was. A constructor's field at grade `0` is not
+there at run time either, so an `InBounds` holds nothing, and a check
+makes one object, the `Just`. And a function with only a proof still to
+come, `arrayAt xs i` or `\(ok : [0] So b) -> ..`, does nothing until it is
+given it.
 
 How `Std.Low` carries it over:
 
@@ -397,9 +402,11 @@ How `Std.Low` carries it over:
   back end has no check to drop.
 - **Normal forms decide too little yet.** A literal index into a buffer
   of literal length should need no test: `So (uint32Lt 3 5)` is `So True`,
-  and `So.Oh` fits it. But natives never compute in the checker (neither
-  `arrayLen #[1; 2]` nor `uint32Lt 3 5` reduces), so today a proof always
-  comes from a test. Step 2 should let the sized integers' natives
+  and `So.Oh` fits it. On `Int`, whose tests are primitives, it does:
+  `InBounds.InBounds So.Oh So.Oh` is an `InBounds 1 3`, and half of one
+  where half is known. But natives never compute in the checker (neither
+  `arrayLen #[1; 2]` nor `uint32Lt 3 5` reduces), so a proof about an
+  array's length or a `UInt32` always comes from a test. Step 2 should let the sized integers' natives
   compute on literals in types, in both checkers (the Rust checker's
   primitives do already, on `Int`; Strata's likewise), and check that
   `i < len` unfolds through `PartialOrd UInt32` to `uint32Lt i len`
