@@ -2202,7 +2202,11 @@ arguments are the type's *indices*; parameters can come before the colon
 as usual, `data Vec (a : Type) : Nat -> Type where`, and are then the same
 in every constructor. A variable that a signature mentions but doesn't
 bind, like `n` and `a` here, is bound for you, as an implicit argument in
-front; this works in every signature, not just a constructor's.
+front; this works in every signature, not just a constructor's. Its type is
+worked out from how the signature uses it. If nothing says what that is, the
+type is bound too, in front, as `{a : Type}`: given an equality of any type,
+`Eq : {a : Type} -> a -> a -> Type`, the signature `sym : Eq x y -> Eq y x`
+is `{a : Type} -> {x : a} -> {y : a} -> Eq x y -> Eq y x`.
 
 A constructor's implicit arguments come first, and are erased. One of
 them may be a type — too large for a data type in `Type` to hold — only if
@@ -2399,6 +2403,13 @@ Error: not impossible
    │ ╰── some values match these patterns
 nope : Nat -> Int
 ```
+
+What can't happen may be found by looking at any of the arguments: given
+`data LTE : Nat -> Nat -> Type` with `LTEZero : LTE Z n` and
+`LTESucc : LTE n m -> LTE (S n) (S m)`, a function of an `n`, an `m` and an
+`LTE m n` needs no equation for `Z (S m) _`, because nothing is an
+`LTE (S m) Z`. An equation that no value matches, given a right-hand side all
+the same, is warned about: say `impossible` instead.
 
 A type with no constructors at all is declared with none, `data Void`.
 

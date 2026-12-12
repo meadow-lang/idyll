@@ -206,6 +206,123 @@ fun elabHole (tc : Checker s) (ctx : Ctx) (ty : Value) : Core ! { St s | e } =
   let (core, value, level, usage) = inferType tc ctx t in
   if T.placing tc (metaHirExpr (hirOf tc) t) (\() -> pure tc ctx usage) then (core, value) else (Core.Error, Value.Error)
 
+-- A signature, `sig` checked as `core`, whose variables the renamer bound
+-- in front of it, `{x : _} ->`, their types left to unification: the types
+-- nothing worked out are bound in front of them all, each as `{a : Type}`,
+-- as Agda and Idris generalise (the Rust checker's `generalise`). So `sym :
+-- Eq x y -> Eq y x`, with `Eq : {a : Type} -> a -> a -> Type`, is
+-- `{a : Type} -> {x : a} -> {y : a} -> Eq x y -> Eq y x`. A signature with
+-- no such type is as it was.
+--
+-- A type is the signature's to bind only if nothing else can have a say in
+-- it. So it is left alone if it was there `before` the signature was
+-- checked, or something that was has come to depend on it: inside `\x -> let
+-- g : Eq x y -> Int ..`, the type of `x` is the lambda's, and `y`'s is the
+-- same. And so is every one if checking the signature put something off
+-- which is still waiting: what `n` is in `n < 3`, inside another definition,
+-- the number says once all of it is checked.
+@pub(pkg) fun generalise (tc : Checker s) (ctx : Ctx) (sig : HirExpr) (core : Core) (before : (Int, Int)) : (Core, Value) ! { St s | e } =
+  let value = eval tc ctx.env core in
+  let since = snd before in
+  let met = V.filter (\m -> m >= since) (openTypes tc (hirOf tc) sig value ctx.lvl []) in
+  let open = if V.isEmpty met or putOff tc > fst before then [] else V.filter (\m -> not (mentionedBefore tc m since)) met in
+  if V.isEmpty open then (core, value)
+  else
+    -- the signature with every solution in it (read back, which is what
+    -- expands them), each open one's uses made its new binder, and
+    -- everything else bound outside it moved out past them
+    let zonked = quote tc ctx.lvl value in
+    let k = V.len open in
+    let names = freshNames zonked k in
+    let body =
+      C.transform zonked 0 (\c d ->
+        match M.andThen (\m -> indexIn m open 0) (metaHead c) with
+        | Just i -> Just (Core.Var (d + k - 1 - i) (V.getOr "a" names i))
+        | None ->
+            (match c with
+             | Core.Var i x -> if i >= d then Just (Core.Var (i + k) x) else None
+             | _ -> None))
+    in
+    let generalised = V.foldr (\a cod -> Core.Pi a Icit.Implicit (C.grade G.zero) (C.grade G.defaultInType) (Core.Type 0) cod) body names in
+    -- what they stood for is bound now, and so nothing to report; nothing
+    -- else should have one in it, and to anything that does it is a type of
+    -- its own, the same as no other
+    let w = V.foldl (\acc mx -> match mx with | (m, x) -> T.solve tc m (Value.Opaque (T.freshKey tc) x [])) () (V.zip open names) in
+    (generalised, eval tc ctx.env generalised)
+
+-- Where checking is before a signature is checked, for `generalise`: how
+-- much is waiting, and how many metavariables there are.
+@pub(pkg) fun beforeSig (tc : Checker s) : (Int, Int) ! { St s | e } = (putOff tc, V.len (getRef tc.metas))
+
+-- How much waits for the rest of what it is in to be checked: names with
+-- several meanings, searches, numbers, and questions unification put off.
+fun putOff (tc : Checker s) : Int ! { St s | e } = V.len (getRef tc.front.deferred) + V.len (getRef tc.deferredAutos) + V.len (getRef tc.deferredLiterals) + V.len (getRef tc.postponed)
+
+-- Whether the solution of a metavariable older than `since` has the unsolved
+-- `m` in it.
+fun mentionedBefore (tc : Checker s) (m : Int) (since : Int) : Bool ! { St s | e } =
+  V.any
+    (\entry ->
+      match entry with
+      -- (read back far from every level there is: a solution may mention a
+      -- variable, and only its metavariables matter)
+      | Meta.Solved v _ -> C.anyNode (quote tc 4294967296 v) (\c -> match c with | Core.Meta n -> n == m | _ -> False)
+      | _ -> False)
+    (V.take (getRef tc.metas) since)
+
+-- The metavariables the types of the renamer's binders at the front of a
+-- signature still are, in the order they are met.
+fun openTypes (tc : Checker s) (h : HirArena) (sig : HirExpr) (v : Value) (lvl : Int) (acc : [Int]) : [Int] ! { St s | e } =
+  match (h, sig) with
+  | HirExprPi (Just _) icit ann dom cod ->
+      if icit == Icit.Implicit and M.isNone ann and kindHirExpr h dom == HirExprKind.Omitted then
+        (match force tc v with
+         | Value.Pi name _ _ _ d rest ->
+             let more =
+               match force tc d with
+               | Value.Flex m _ -> if V.elem m acc then acc else V.pushBack acc m
+               | _ -> acc
+             in
+             openTypes tc h cod (apply tc rest (Va.vvar lvl name)) (lvl + 1) more
+         | _ -> acc)
+      else acc
+  | _ -> acc
+
+-- The metavariable an application is of, if it is of one.
+fun metaHead (c : Core) : Maybe Int =
+  match c with
+  | Core.App f _ -> metaHead f
+  | Core.Meta m -> Just m
+  | _ -> None
+
+fun indexIn (m : Int) (ms : [Int]) (i : Int) : Maybe Int =
+  match V.get ms i with
+  | Just x -> if x == m then Just i else indexIn m ms (i + 1)
+  | None -> None
+
+-- `n` names for the types a signature is generalised over: `a`, `b`, ..
+-- `z`, then `a1`, `b1`, .., none of them a name `c` has in it already.
+fun freshNames (c : Core) (n : Int) : [String] = pickNames c n 0 []
+
+fun pickNames (c : Core) (n : Int) (i : Int) (acc : [String]) : [String] =
+  if V.len acc >= n then acc
+  else
+    let letter = S.slice "abcdefghijklmnopqrstuvwxyz" (i % 26) (i % 26 + 1) in
+    let x = if i < 26 then letter else letter ++ show (i / 26) in
+    pickNames c n (i + 1) (if hasName c x then acc else V.pushBack acc x)
+
+-- Whether `c` binds or mentions the name `x`.
+fun hasName (c : Core) (x : String) : Bool =
+  C.anyNode c (\node ->
+    match node with
+    | Core.Var _ y -> y == x
+    | Core.Opaque _ y -> y == x
+    | Core.Lam y _ -> y == x
+    | Core.Let y _ _ -> y == x
+    | Core.Pi y _ _ _ _ _ -> y == x
+    | Core.Case _ alts -> V.any (\a -> match a with | CaseAlt.CaseAlt _ _ vs _ -> V.elem x vs) alts
+    | _ -> False)
+
 -- The effects a usage records, as one row; none if there are none.
 @pub fun effectsOf (tc : Checker s) (usage : Usage) : Maybe Value ! { St s | e } =
   if U.isUnknown usage then None
@@ -835,6 +952,31 @@ fun parameters (h : HirArena) (rhs : HirExpr) : Int =
 fun checkAgainstSig (tc : Checker s) (ctx : Ctx) (rhs : HirExpr) (sig : HirExpr) (vsig : Value) : (Core, Usage) ! { St s | e } =
   let h = hirOf tc in
   let fsig = force tc vsig in
+  -- a type the signature was generalised over (see `generalise`), which it
+  -- does not name: bound before the names it gives
+  let generalised =
+    match (h, sig) with
+    | HirExprPi (Just x) sigIcit ann dom _ ->
+        (match fsig with
+         | Value.Pi name icit _ _ _ _ ->
+             sigIcit == Icit.Implicit and icit == Icit.Implicit and M.isNone ann and kindHirExpr h dom == HirExprKind.Omitted
+               and H.textOf (identOf h x) != name and not (namesImplicit h rhs Icit.Implicit)
+         | _ -> False)
+    | _ -> False
+  in
+  match fsig with
+  | Value.Pi name _ grade _ dom cod if generalised ->
+      let key = T.freshKey tc in
+      let ctx2 = X.bindKeyed ctx key name dom (Just grade) in
+      let (codV, allowed) = splitComp tc (apply tc cod (Va.vvar ctx.lvl name)) in
+      let (body, usage) = checkAgainstSig tc ctx2 rhs sig codV in
+      let u1 = closeEffects tc ctx2 usage allowed in
+      let u2 = leaveKey tc ctx2 (Just key) name grade u1 False in
+      (lam tc ctx name grade dom body, u2)
+  | _ -> checkAgainstWritten tc ctx rhs sig fsig
+
+fun checkAgainstWritten (tc : Checker s) (ctx : Ctx) (rhs : HirExpr) (sig : HirExpr) (fsig : Value) : (Core, Usage) ! { St s | e } =
+  let h = hirOf tc in
   let implicitSig =
     match (h, sig) with
     | HirExprPi (Just x) icit _ _ sigCod -> if icit != Icit.Explicit then Just (identOf h x, sigCod, icit) else None
@@ -885,17 +1027,18 @@ fun quantifiedIn (h : HirArena) (sig : HirExpr) : [Ident] =
   let w2 = setRef tc.linear outer in
   result
 
--- A signature's type and the effects it allows: `x : b ! e`.
-fun signature (tc : Checker s) (ctx : Ctx) (sig : HirExpr) (params : Int) : (HirExpr, Core, Value) ! { St s | e } =
+-- A signature's type, as written and checked, and the effects it allows:
+-- `x : b ! e`.
+fun signature (tc : Checker s) (ctx : Ctx) (sig : HirExpr) (params : Int) : (HirExpr, Core, Core) ! { St s | e } =
   let (ty, allowed) =
     match (hirOf tc, sig) with
     | HirExprEff ty r -> (ty, checkRow tc ctx r)
     | _ -> (sig, Core.Row [] [])
   in
   let w = setRef tc.inferSpine params in
-  let (_, vsig) = checkType tc ctx ty in
+  let (sigC, _) = checkType tc ctx ty in
   let w2 = setRef tc.inferSpine 0 in
-  (ty, allowed, vsig)
+  (ty, allowed, sigC)
 
 -- What the program declares, for the dump: at the top level only.
 fun declare (tc : Checker s) (x : Ident) (name : String) (ty : Core) =
@@ -927,9 +1070,11 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
             let w = setRef tc.inferSpine (parameters h b.rhs) in
             infer tc ctx b.rhs
         | Just sig ->
-            let (sigTy, allowed, vsig) = signature tc ctx sig (parameters h b.rhs) in
+            let before = beforeSig tc in
+            let (sigTy, allowed, sigC) = signature tc ctx sig (parameters h b.rhs) in
             -- what a type searches for is found before the type is computed with
             let ws = if top then O.settle tc else () in
+            let (_, vsig) = generalise tc ctx sigTy sigC before in
             let (rhsC, usage) = checkAgainstSig tc ctx b.rhs sigTy vsig in
             let w =
               match effectsOf tc usage with
@@ -976,10 +1121,11 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
                 Value.Error
             | Just sig ->
                 let w = setRef tc.inferSpine (parameters h b.rhs) in
-                let ty = snd (checkType tc ctx sig) in
+                let before = beforeSig tc in
+                let sigC = fst (checkType tc ctx sig) in
                 let w2 = setRef tc.inferSpine 0 in
                 let w3 = if top then O.settle tc else () in
-                ty)
+                snd (generalise tc ctx sig sigC before))
           bs
       in
       -- each a constant, so that unification cannot unfold one forever

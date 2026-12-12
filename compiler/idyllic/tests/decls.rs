@@ -244,6 +244,78 @@ fn an_implicit_argument_nothing_determines_is_reported() {
     );
 }
 
+/// A variable a signature mentions without binding it is bound for it, and
+/// if nothing says what its type is, that type is bound too, in front, as
+/// `{a : Type}`: Agda and Idris generalise so. A type something does say
+/// is as it was.
+#[test]
+fn a_variable_whose_type_nothing_says_is_generalised_over_one() {
+    let eq = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : Eq x x\n\nuse Eq.*\n\n";
+    ok(
+        &format!("{eq}sym : Eq x y -> Eq y x\nsym Refl = Refl\n\nsym (Refl : Eq True True)\n"),
+        &[
+            "Eq : {a : Type} -> a -> a -> Type",
+            "Eq.Refl : {a : Type} -> {x : a} -> Eq a x x",
+            "sym : {a : Type} -> {x : a} -> {y : a} -> (_ : [1] Eq a x y) -> Eq a y x",
+        ],
+        Some("Eq Bool True True"),
+    );
+    // in a constructor's signature too
+    ok(
+        "data NonEmpty : {a : Type} -> List a -> Type where\n  IsNonEmpty : NonEmpty (x :: xs)\n\nuse NonEmpty.*\n\n\
+         (IsNonEmpty : NonEmpty (True :: Nil))\n",
+        &["NonEmpty : {a : Type} -> List a -> Type", "NonEmpty.IsNonEmpty : {a : Type} -> {x : a} -> {xs : List a} -> NonEmpty a (:: a x xs)"],
+        Some("NonEmpty Bool (:: Bool True (Nil Bool))"),
+    );
+    // a name the signature has already is not the one it is given
+    ok(
+        &format!("{eq}g : Eq a b -> Int\ng Refl = 1\n"),
+        &[
+            "Eq : {a : Type} -> a -> a -> Type",
+            "Eq.Refl : {a : Type} -> {x : a} -> Eq a x x",
+            "g : {c : Type} -> {a : c} -> {b : c} -> (_ : [1] Eq c a b) -> Int",
+        ],
+        None,
+    );
+}
+
+/// Inside another definition, a signature may wait for the rest of it to
+/// say what a number is: then nothing is generalised. One that waits for
+/// nothing is, as at the top level.
+#[test]
+fn a_local_signature_is_generalised_unless_it_is_waiting() {
+    let ok_ = "data Ok : Bool -> Type where\n  Yes : Ok True\n\nuse Ok.*\n\n";
+    ok(
+        &format!("{ok_}g : Int -> Int\ng k =\n  let h : (p : [] Ok (n < 3)) -> Int\n      h p = k\n   in h {{2}} Yes\n\ng 4\n"),
+        &["Ok : Bool -> Type", "Ok.Yes : Ok True", "g : (_ : [1] Int) -> Int"],
+        Some("Int"),
+    );
+    let eq = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : Eq x x\n\nuse Eq.*\n\n";
+    ok(
+        &format!("{eq}turned : Eq True True\nturned =\n  let sym : Eq x y -> Eq y x\n      sym Refl = Refl\n   in sym Refl\n"),
+        &["Eq : {a : Type} -> a -> a -> Type", "Eq.Refl : {a : Type} -> {x : a} -> Eq a x x", "turned : Eq Bool True True"],
+        None,
+    );
+}
+
+/// What a signature inside another definition says of a variable bound
+/// outside it is the outer one's to say: its type is not the signature's to
+/// bind, so it is worked out from the rest, as it would be without it.
+#[test]
+fn a_type_from_outside_a_signature_is_not_generalised() {
+    let eq = "data Nat = Z | S Nat\nuse Nat.*\n\ndata Eq : {a : Type} -> a -> a -> Type where\n  Refl : Eq x x\n\nuse Eq.*\n\n";
+    let inner = "\n  let g : Eq x y -> Int\n      g p = 1\n   in";
+    // a proof of anything, if `x` could be of every type at once
+    rejects(
+        &format!("{eq}wrong : Eq Z (S Z)\nwrong = (\\x -> {inner} x) Z\n"),
+        &["type mismatch: expected Eq Nat Z (S Z), but this has type Nat"],
+    );
+    rejects(&format!("{eq}conv : Int -> String\nconv n = (\\x -> {inner} x) n\n"), &["type mismatch: expected String, but this has type Int"]);
+    let got = run(&format!("{eq}f = \\x -> {inner} x + 1\n\nf 2\n"));
+    assert!(got.diags.is_empty(), "{:#?}", got.diags);
+    assert_eq!(got.body.as_deref(), Some("Int"));
+}
+
 #[test]
 fn an_implicit_argument_may_be_given_by_hand() {
     // `f {a}` gives the implicit argument the type binds next; what is not

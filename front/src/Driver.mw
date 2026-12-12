@@ -995,6 +995,7 @@ def compilerSources : [String] =
     includeStr "Sequences.mw",
     includeStr "Server.mw",
     includeStr "Session.mw",
+    includeStr "Spelled.mw",
     includeStr "Surface.mw",
     includeStr "Syntax.mw",
     includeStr "Tactic.mw",

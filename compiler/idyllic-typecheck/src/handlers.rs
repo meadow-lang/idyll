@@ -171,7 +171,9 @@ impl Checker {
                 params = params.bind(Some(x), &x.text, k_v);
             }
             for (index, op) in e.ops.iter().enumerate() {
+                let before = self.before_sig();
                 let (sig_c, _) = self.check_type(&params, &op.ty);
+                let (sig_c, _) = self.generalise(&params, &op.ty, sig_c, before);
                 // the effect, applied to its parameters, under `depth`
                 // binders of the operation's own
                 let label = |depth: usize| {

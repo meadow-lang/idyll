@@ -978,6 +978,52 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let a = assertEq (V.getOr "" said 3) "(proved)" "a variable: a case on it" in
   assertEq (V.getOr "" said 7) "(proved)" "a term: named, then a case on it"
 
+@test fun rewriteTakesAProofMatchingCannotMakeUseOf () =
+  -- neither side of `plusZero n1` is a variable the other can be, so the
+  -- goal has its left side made its right
+  let (said, after) =
+    commandsSaid
+      "data Nat = Z | S Nat\nuse Nat.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\nplusZero : (n : Nat) -> Same (plus n Z) n\nplusZero n = ?p"
+      [("tactic", "?p"), ("by", "induction n"), ("by", "exact Same.Refl"), ("by", "rewrite plusZero n1"), ("by", "exact Same.Refl"), ("qed", "")]
+  in
+  let a = assertEq (S.contains "Same Nat (S n1) (S n1)" (V.getOr "" said 3)) True (V.getOr "" said 3) in
+  assertEq (V.getOr "" said 5) "(proved)" "and the proof checks"
+
+@test fun rewriteWritesWhatTheProgramCould () =
+  -- a number less than nothing, which no literal is, and names of its own
+  -- that are none of the program's (`x1`)
+  let (said, after) =
+    commandsSaid
+      "data Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nx1 : Int\nx1 = 3\n\ng : (n : Int) -> Same (n * 2) n -> Same (n * 2 + x1 * (0 - 5)) (n + x1 * (0 - 5))\ng n p = ?g"
+      [("tactic", "?g"), ("by", "rewrite p"), ("by", "exact Same.Refl"), ("qed", "")]
+  in
+  assertEq (V.getOr "" said 3) "(proved)" (S.join "\n" said)
+
+@test fun rewriteSaysItChangedNothing () =
+  let (said, after) =
+    commandsSaid
+      "data Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nk : (q : Int) -> Same q q\nk q = ?k"
+      [("tactic", "?k"), ("by", "rewrite (Same.Refl {Int} {q})")]
+  in
+  assertEq (V.getOr "" said 1) "rewriting by (Same.Refl {Int} {q}) leaves the goal as it was" "the goal is the one there was"
+
+@test fun rewriteSaysWhatTheGoalHasNot () =
+  let (said, after) =
+    commandsSaid
+      "data Nat = Z | S Nat\nuse Nat.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\nplusZero : (n : Nat) -> Same (plus n Z) n\nplusZero Z = Same.Refl\nplusZero (S k) = ?k\n\nother : (n m : Nat) -> Same (plus n Z) n\nother n m = ?p"
+      [("tactic", "?p"), ("by", "rewrite plusZero m")]
+  in
+  assertEq (V.getOr "" said 1) "the goal has no plus m Nat.Z in it, which is what plusZero m says is something else" "nothing to rewrite"
+
+@test fun rewriteLeavesOutWhatAProgramDoes () =
+  -- lists, whose constructors and functions have implicit arguments
+  let (said, after) =
+    commandsSaid
+      "data Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\napp : List a -> List a -> List a\napp Nil ys = ys\napp (x :: xs) ys = x :: app xs ys\n\nappNil : (xs : List a) -> Same (app xs Nil) xs\nappNil xs = ?g"
+      [("tactic", "?g"), ("by", "induction xs"), ("by", "exact Same.Refl"), ("by", "rewrite appNil xs2"), ("by", "exact Same.Refl"), ("qed", "")]
+  in
+  assertEq (V.getOr "" said 5) "(proved)" (S.join "\n" said)
+
 @test fun theBannerNamesIdyllAndItsKeys () =
   let plain = bannerIn False in
   let a = assertEq (S.contains "/___/\\__,_/\\__, /_/_/" plain, S.contains "Welcome to the Idyll interactive environment!" plain) (True, True) "the name drawn, and a welcome" in

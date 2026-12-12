@@ -1427,7 +1427,13 @@ on, which may hold goals of its own:
   the inductive hypothesis, which the checker sees is structural;
 - `rewrite e`: a case on a proof of an equality, whose `Refl` refines the
   goal (`e` named by a `let` first if it is no variable, and checked once
-  to find its constructor);
+  to find its constructor). Where matching cannot make the two sides one,
+  as `plus n Z` and `n` of `plusZero n`, the goal is rewritten as Agda's
+  `rewrite` does it: `((\x1 eq1 -> (case eq1 of Refl -> ?g1)) : (x1 : [0]
+  Nat) -> (eq1 : [1] Eq x1 n) -> G) (plus n Z) (plusZero n)`, where `G` is
+  the goal with `x1` wherever it had `plus n Z`. `Spelled.mw` writes `G`, a
+  type the checker made, as source: the arguments a program leaves out left
+  out, and each constructor under its type;
 - `search`: the first term proof search finds;
 - `undo`.
 

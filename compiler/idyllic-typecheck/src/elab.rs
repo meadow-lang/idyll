@@ -135,6 +135,124 @@ impl Checker {
         (core, value)
     }
 
+    /// Where checking is before a signature is checked: see
+    /// [`Self::generalise`].
+    pub(super) fn before_sig(&self) -> BeforeSig {
+        BeforeSig { waiting: self.put_off(), metas: self.metas.len() }
+    }
+
+    /// How much waits for the rest of what it is in to be checked: names
+    /// with several meanings, searches, numbers, and questions unification
+    /// put off.
+    fn put_off(&self) -> usize {
+        self.deferred.len() + self.deferred_autos.len() + self.deferred_literals.len() + self.postponed.len()
+    }
+
+    /// Whether the solution of a metavariable older than `since` has the
+    /// unsolved `m` in it.
+    fn mentioned_before(&self, m: MetaVar, since: usize) -> bool {
+        self.metas[..since].iter().any(|e| {
+            let MetaEntry::Solved(v, _) = e else { return false };
+            // (read back far from every level there is: a solution may
+            // mention a variable, and only its metavariables matter)
+            let found = std::cell::Cell::new(false);
+            self.quote(1 << 32, v.clone()).transform(0, &|c, _| {
+                if matches!(**c, Core::Meta(n) if n == m) {
+                    found.set(true);
+                }
+                found.get().then(|| c.clone())
+            });
+            found.get()
+        })
+    }
+
+    /// A signature, `sig` checked as `core`, whose variables the renamer
+    /// bound in front of it, `{x : _} ->`, with types left to unification:
+    /// those types nothing worked out are bound in front of them all, each
+    /// as `{a : Type}`, as Agda and Idris generalise. So `sym : Eq x y ->
+    /// Eq y x`, with `Eq : {a : Type} -> a -> a -> Type`, is `{a : Type} ->
+    /// {x : a} -> {y : a} -> Eq x y -> Eq y x`. Nothing else changes: a
+    /// signature with no such type is as it was.
+    ///
+    /// A type is the signature's to bind only if nothing else can have a say
+    /// in it. So it is left alone if it was there `before` the signature
+    /// was checked, or something that was has come to depend on it: inside
+    /// `\x -> let g : Eq x y -> Int ..`, the type of `x` is the lambda's,
+    /// and `y`'s is the same. And so is every one if checking the signature
+    /// put something off which is still waiting: what `n` is in `n < 3`,
+    /// inside another definition, the number says once all of it is checked.
+    pub(super) fn generalise(&mut self, ctx: &Ctx, sig: &hir::Term, core: Rc<Core>, before: BeforeSig) -> (Rc<Core>, VTy) {
+        let value = self.eval(&ctx.env, &core);
+        // the metavariables those types still are, in the order they are met
+        let mut open: Vec<MetaVar> = Vec::new();
+        let (mut t, mut v, mut lvl) = (sig, value.clone(), ctx.lvl);
+        while let TermKind::Pi(Some(_), Icit::Implicit, None, dom, cod) = &t.kind {
+            if !matches!(dom.kind, TermKind::Omitted) {
+                break;
+            }
+            let forced = self.force(v);
+            let Value::Pi { name, dom, cod: rest, .. } = &*forced else { break };
+            if let Value::Flex(m, _) = &*self.force(dom.clone()) {
+                if !open.contains(m) {
+                    open.push(*m);
+                }
+            }
+            v = self.apply(rest, vvar(lvl, name.clone()));
+            lvl += 1;
+            t = cod;
+        }
+        open.retain(|&m| m >= before.metas);
+        if open.is_empty() || self.put_off() > before.waiting {
+            return (core, value);
+        }
+        open.retain(|&m| !self.mentioned_before(m, before.metas));
+        if open.is_empty() {
+            return (core, value);
+        }
+        // the signature with every solution in it (read back, which is
+        // what expands them), each open one's uses made its new binder, and
+        // everything else bound outside it moved out past them
+        let zonked = self.quote(ctx.lvl, value);
+        let names = fresh_names(&zonked, open.len());
+        let k = open.len();
+        let body = zonked.transform(0, &|c, d| {
+            let mut head = c;
+            while let Core::App(f, _) = &**head {
+                head = f;
+            }
+            if let Core::Meta(m) = &**head {
+                if let Some(i) = open.iter().position(|o| o == m) {
+                    return Some(Rc::new(Core::Var(d + k - 1 - i, names[i].clone())));
+                }
+            }
+            match &**c {
+                Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + k, x.clone()))),
+                _ => None,
+            }
+        });
+        let generalised = names.iter().rev().fold(body, |cod, a| {
+            Rc::new(Core::Pi {
+                name: a.clone(),
+                icit: Icit::Implicit,
+                grade: Core::grade(Grade::ZERO),
+                in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+                dom: Rc::new(Core::Type(0)),
+                cod,
+            })
+        });
+        // what they stood for is bound now, and so nothing to report; nothing
+        // else should have one in it, and to anything that does it is a type
+        // of its own, the same as no other
+        for (m, name) in open.into_iter().zip(names) {
+            let own = Rc::new(Value::Opaque(self.fresh_key(), name, Default::default()));
+            if let MetaEntry::Unsolved(info) = &self.metas[m] {
+                self.metas[m] = MetaEntry::Solved(own, info.clone());
+            }
+        }
+        let value = self.eval(&ctx.env, &generalised);
+        (generalised, value)
+    }
+
     // -----------------------------------------------------------------------
     // Effects
     // -----------------------------------------------------------------------
@@ -777,6 +895,21 @@ impl Checker {
     /// very names, which is what lets the body's annotations mention them.
     fn check_against_sig(&mut self, ctx: &Ctx, rhs: &hir::Term, sig: &hir::Term, vsig: VTy) -> (Rc<Core>, Usage) {
         let vsig = self.force(vsig);
+        // a type the signature was generalised over (see `generalise`),
+        // which it does not name: bound before the names it gives
+        if let (TermKind::Pi(Some(x), Icit::Implicit, None, sig_dom, _), Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. }) =
+            (&sig.kind, &*vsig)
+        {
+            if matches!(sig_dom.kind, TermKind::Omitted) && x.text != *name && !names_implicit(rhs, Icit::Implicit) {
+                let key = self.fresh_key();
+                let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone()));
+                let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
+                let (body, mut usage) = self.check_against_sig(&ctx2, rhs, sig, cod_v);
+                self.close_effects(&ctx2, rhs.id, &mut usage, allowed);
+                self.leave_key(&ctx2, rhs.id, (Some(key), name), grade.clone(), &mut usage, false);
+                return (self.lam(ctx, name.clone(), grade, dom, body), usage);
+            }
+        }
         // (up to one the equations name, `f {n} xs = ..`)
         if let (
             TermKind::Pi(Some(x), sig_icit @ (Icit::Implicit | Icit::Auto), _, _, sig_cod),
@@ -859,13 +992,15 @@ impl Checker {
                             _ => (sig, Rc::new(Core::Row(Vec::new(), Vec::new()))),
                         };
                         self.infer_spine = parameters(&b.rhs);
-                        let (_, vsig) = self.check_type(ctx, sig);
+                        let before = self.before_sig();
+                        let (sig_c, _) = self.check_type(ctx, sig);
                         self.infer_spine = 0;
                         // a name in a type is chosen before the type is
                         // computed with
                         if self.lets == 0 {
                             self.settle_deferred();
                         }
+                        let (_, vsig) = self.generalise(ctx, sig, sig_c, before);
                         let (rhs, usage) = self.check_against_sig(ctx, &b.rhs, sig, vsig.clone());
                         if let Some(effects) = self.effects_of(&usage) {
                             let allowed = self.eval(&ctx.env, &allowed);
@@ -919,12 +1054,13 @@ impl Checker {
                         }
                         Some(sig) => {
                             self.infer_spine = parameters(&b.rhs);
-                            let ty = self.check_type(ctx, sig).1;
+                            let before = self.before_sig();
+                            let sig_c = self.check_type(ctx, sig).0;
                             self.infer_spine = 0;
                             if self.lets == 0 {
                                 self.settle_deferred();
                             }
-                            ty
+                            self.generalise(ctx, sig, sig_c, before).1
                         }
                     })
                     .collect();
@@ -2179,12 +2315,23 @@ impl Checker {
         indices: usize,
         shape: &mut DataShape,
     ) -> (Rc<Core>, usize, usize) {
+        let before = self.before_sig();
         let (sig_c, _) = self.check_type(params, sig);
         // the fields it gives no grade are linear, as a list of fields is
         let sig_c = linear_fields(sig, &sig_c);
-        let sig_v = self.eval(&params.env, &sig_c);
-        // the written domains, for errors about one argument
-        let mut nodes = Vec::new();
+        let binders = |mut c: &Rc<Core>| {
+            let mut n = 0;
+            while let Core::Pi { cod, .. } = &**c {
+                n += 1;
+                c = cod;
+            }
+            n
+        };
+        let written = binders(&sig_c);
+        let (sig_c, sig_v) = self.generalise(params, sig, sig_c, before);
+        // the written domains, for errors about one argument (and for a
+        // type it was generalised over, the signature)
+        let mut nodes = vec![sig.id; binders(&sig_c) - written];
         let mut t = sig;
         while let TermKind::Pi(_, _, _, dom, cod) = &t.kind {
             nodes.push(dom.id);
@@ -2274,6 +2421,44 @@ fn linear_fields(sig: &hir::Term, core: &Rc<Core>) -> Rc<Core> {
         }
         _ => core.clone(),
     }
+}
+
+/// Where checking was before a signature was checked: how much was waiting,
+/// and how many metavariables there were.
+#[derive(Clone, Copy)]
+pub(super) struct BeforeSig {
+    waiting: usize,
+    metas: usize,
+}
+
+/// `n` names for types a signature is generalised over: `a`, `b`, .. `z`,
+/// then `a1`, `b1`, .., none of them a name `c` has in it already.
+fn fresh_names(c: &Rc<Core>, n: usize) -> Vec<String> {
+    let taken = std::cell::RefCell::new(HashSet::new());
+    c.transform(0, &|c, _| {
+        let mut taken = taken.borrow_mut();
+        match &**c {
+            Core::Var(_, x) | Core::Opaque(_, x) | Core::Lam(x, _) | Core::Let(x, _, _) | Core::Pi { name: x, .. } => {
+                taken.insert(x.clone());
+            }
+            Core::Case(_, alts) => taken.extend(alts.iter().flat_map(|a| a.vars.iter().cloned())),
+            _ => {}
+        }
+        None
+    });
+    let taken = taken.into_inner();
+    (0..)
+        .map(|i: usize| {
+            let letter = char::from(b'a' + (i % 26) as u8);
+            if i < 26 {
+                letter.to_string()
+            } else {
+                format!("{letter}{}", i / 26)
+            }
+        })
+        .filter(|x| !taken.contains(x))
+        .take(n)
+        .collect()
 }
 
 /// Whether `t` is equations one of which names its next argument, which is

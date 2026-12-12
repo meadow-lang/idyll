@@ -256,6 +256,7 @@ const PORTED: &[&str] = &[
     "unsolved metavariable",
     "the patterns do not cover every case",
     "unreachable",
+    "impossible case",
     "more than one hint gives a *",
     "nothing in scope gives *",
     "cannot tell what to look for",
