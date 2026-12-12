@@ -1444,18 +1444,15 @@ four parts: types as values, indexed families, proofs, and further (empty
 types, dependent pairs, decidable equality, erased proofs, a well-typed
 little language). The tour shows what is there. The course has the learner
 work things out, so each lesson explains one thing and asks one thing:
-- **define**: write a declaration. It is checked by the checker itself,
-  in a program of the exercise's own (`exerciseProgram`): what the lesson
-  uses, as the course declares it, then the learner's declarations that
-  the exercise reaches (`Course.reachedFrom`, by the names in them). A
-  `plus` of the learner's own cannot make a proof about the lesson's
-  `plus` hold, and a goal or an error elsewhere in the session is no
-  matter. The declaration must be the learner's, with no goals left. A
-  hidden `check' : T` with `check' = name` must check, so the type is
-  compared as the checker compares types, its grades inferred (`check'`
-  gets more primes if the learner has one). Then each test, an
-  expression, must say what the lesson wants, as the prompt says it
-  (`ran`);
+- **define**: write a declaration. It is checked in the session, by the
+  checker itself: a hidden `check' : T` with `check' = Main.name` must
+  check, so the type is compared as the checker compares types, its grades
+  inferred, and everything the learner declared is there for it (operators
+  with their fixities, traits, what a `use M.*` brings). Then comes what
+  the definition rests on (below), and then each test, an expression, must
+  say what the lesson wants, as the prompt says it (`ran`). What the lesson
+  uses must be there as the course declares it: with a `plus` of the
+  learner's own, the lesson has nothing to check;
 - **fix**: the same, from a definition the checker refuses;
 - **predict**: say what the checker will do, with `:answer`. A word is
   compared case and spaces aside. A type is compared by the checker, after
@@ -1464,12 +1461,26 @@ work things out, so each lesson explains one thing and asks one thing:
   what computes. An answer with brackets that do not pair, a `=`, `?`,
   `_`, `;`, a comment or a line break is no type.
 
-Some answers would check without proving anything, and are turned down
-before the checker sees them: one that reaches an `@terminating`, which
-takes the learner's word that it ends; and, where only the type is checked
-(a proof), one that reaches a native that may fail when the program runs
-(`Course.partialNatives`: `arrayGet` past the end is a value of any type,
-`Void` among them).
+What a definition rests on is read off the terms the checker made, never
+off the source (`Trust.mw`, `reachedBy`): from the exercise's, through
+every definition they mention, the instances the checker found for them,
+the prelude, and Std's own compiled code (`Interface.Compiled`). A name in a
+comment, or the same name somewhere else, is no use of it. Of what is
+reached:
+- a goal, `?name`, is still to be filled. One the exercise does not reach
+  is no matter. What has one is left out of the tests' program, as a
+  top-level value that is a goal stops a program before it begins;
+- a definition that uses itself and that nothing shows to end is turned
+  down: one marked `@terminating`, however it is written, and, in a proof,
+  an instance that uses itself. The termination check takes an instance to
+  end (`Surface`'s `Item.Instance`), so `instance Magic Void where magic n =
+  magic n` checks, and gives a `Void`. `Compiled.terminating` says which of
+  Std's are taken on trust;
+- a native that takes a type is turned down in a proof (an exercise no test
+  runs, or whose type has an `Eq`, a `Dec` or a `Void`): its type is a
+  declaration, and `arrayGet` past the end, or `Std.Collections.MArray`'s
+  `read` over the natives under it, is a value of any type at all. One that
+  takes no type gives an `Int` or the like, which proves nothing false.
 
 The session's `learning` input says where the course is: the lesson open
 and the one open last; the hints given (`:hint`, one at a time, each telling
@@ -1477,8 +1488,11 @@ more); what `:try` has offered (the example, then the exercise's start, and
 the solution once `:solution` has shown it); what the course has declared;
 and the lessons done. Those are kept in `~/.idyll/learn` (`$IDYLL_HOME`,
 `Driver.idyllHome`, which takes a variable set to nothing as not set), one
-id a line, read once a session from its first 16 KB. A file that cannot be
-read is never written over, and one that cannot be written is passed over.
+id a line, read once a session from its first 16 KB. The file is read again
+before it is written, so that two sessions keep each other's lessons, and
+ids this course has not got stay. A file that cannot be read, or is longer
+than that, is never written over; when a lesson done could not be kept, the
+verdict says so.
 
 A lesson declares what it uses (`Course.givens`: `Nat`, `Vec`, `plus`, `Eq`
 and the rest, each with what it needs) after the session's declarations,
@@ -1488,13 +1502,23 @@ says so, declares nothing, and suggests `:reset`. So any lesson can be taken
 first. No given is named as an exercise is, so what one lesson declares is
 never another's answer. `:reset` with a lesson open declares them again.
 
-While a lesson is open, an entry that declares a name declared already (a
-signature, an equation or a data type: `Course.declaredBy`) replaces that
-declaration, with the attributes and comments above it, so a wrong attempt
-can be put right. The old one comes back if the new one is refused. What
-the course declared is never replaced. An entry that declares the
+What a session declares is read by the parser (`Items.mw`): its top-level
+items, each with what it defines and its own piece of the source, the
+pieces together the whole. So `y <+> z = e` defines `<+>`, `foo (let x = 3 in
+x)` defines nothing, and a trait's methods are its trait's. While a lesson
+is open, an entry that defines a name defined already replaces it
+(`Items.replacedBy`), with the attributes and comment above it, so that a
+wrong attempt can be put right; equations alone keep the signature there
+is. The old one comes back if the new one is refused. What the course
+declared is never replaced: entered again just so, it is passed over, and
+something else by its name is not taken. An entry that defines the
 exercise's name is checked as `:check` checks it, and so is a proof kept by
-`:qed` that changed it; an expression that only uses the name is not.
+`:qed` that changed it.
+
+Tactic mode works on the session as it is when the proof began. Each `:by`,
+and `:qed`, first puts what has been built in the session as it is now
+(`Tactic.rebased`): in the place of the definition the goal was in, with
+whatever has been entered since. If that definition is gone, it says so.
 
 `:next` and `:back` move through the course while a lesson is open, and
 through the tour otherwise; after `:learn` has listed the lessons, `:next`
@@ -1502,8 +1526,10 @@ opens the first not done. Opening either the tour or the course leaves the
 other, and `:learn` takes up the lesson open last. `Idyll replay` takes
 every lesson after the tour (`replayedCourse`): each example and what `:try`
 offers is tried and must go through, each model solution passes its check,
-and each lesson's plausible wrong answer does not. The unit tests turn down
-a cheat of each kind above.
+and each lesson's plausible wrong answer does not. After them come sessions
+that have gone wrong, or could: `cheats`, each turned down for what is wrong
+with it; `rightAnswers`, put in other ways or in a session with other things
+in it; `entriesInCourse`; and `withStd`. The unit tests run all but the last.
 
 A type function's signature (`Pick : Bool -> Type`, a capitalised name
 whose type ends in a universe) waits for its equations, as a function's

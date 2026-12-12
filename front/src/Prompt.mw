@@ -1101,7 +1101,7 @@ fun exerciseChecked db (lesson : Lesson) =
     Err "your ${listed other} ${if V.len other == 1 then "is" else "are"} not the lesson's, which `${ex.name}` is about. :reset forgets your declarations; then :learn ${show (indexOf lesson + 1)} again."
   else
     let hidden = hiddenName session in
-    match restsOn db (session ++ "\n${hidden} : ${ex.want}\n${hidden} = ${ex.name}\n") ex.name with
+    match restsOn db (session ++ "\n${hidden} : ${ex.want}\n${hidden} = ${inFull ex.name}\n") ex.name with
     | Err why -> Err (wrappedWhy ex.name "`${ex.name}` is not of the type asked for,\n    ${ex.name} : ${ex.want}" (S.join ex.name (S.split hidden why)))
     | Ok (r : Reached) ->
         if not (V.isEmpty r.goals) then
@@ -1114,7 +1114,7 @@ fun exerciseChecked db (lesson : Lesson) =
               -- (without what has a goal left in it, which the exercise
               -- does not use: run, it would stop the tests)
               let left = V.filter (\(it : Item) -> not (V.any (\n -> V.elem n r.unfinished) it.names)) (M.unwrapOr [] (itemsIn session)) in
-              match failedTest db (if V.isEmpty r.unfinished then session else sourceOf left) ex.tests 0 with
+              match failedTest db (if V.isEmpty r.unfinished then session else sourceOf left) ex.name ex.tests 0 with
               | Just (expression, said, wanted) -> Err "`${ex.name}` has the type asked for, but\n    ${expression}\n  says  ${said}\n  where ${wanted}  was wanted."
               | None -> Ok ()
 
@@ -1157,14 +1157,19 @@ fun distrusted (ex : Exercise) (r : Reached) =
 fun wrappedWhy (name : String) (head : String) (why : String) : String =
   "${head}\n${S.join "\n" (V.map (\line -> "  " ++ line) (wrapped ("The checker says: " ++ why) 76))}"
 
--- The first of the tests, from the `i`th, that the prompt says something
--- else of: the expression, what was said, and what was wanted.
-fun failedTest db (program : String) (tests : [(String, String)]) (i : Int) =
+-- A name of the session's own, in full: a `use` may bring another of the same
+-- name (`Std.Function.*` has a `compose`), and then the name alone is either.
+fun inFull (name : String) : String = "Main." ++ name
+
+-- The first of the tests of `name`, from the `i`th, that the prompt says
+-- something else of: the expression, what was said, and what was wanted.
+fun failedTest db (program : String) (name : String) (tests : [(String, String)]) (i : Int) =
   match V.get tests i with
   | None -> None
   | Just (expression, wanted) ->
-      let said = saidFor db program expression in
-      if said == wanted then failedTest db program tests (i + 1) else Just (expression, said, wanted)
+      let asked = S.join " " (V.map (\w -> if w == name then inFull name else if w == "(" ++ name then "(" ++ inFull name else w) (S.split " " expression)) in
+      let said = saidFor db program asked in
+      if said == wanted then failedTest db program name tests (i + 1) else Just (expression, said, wanted)
 
 -- What the prompt says of an expression after `before`: its last line, or
 -- the first error.
