@@ -2522,6 +2522,7 @@ its type shows what it was found to do:
 
 ```
 > half = if 1 == 1 then 2 else (abort "odd" : Int)
+
 half : Int ! Abort
 > double : Int
 double = half + half
