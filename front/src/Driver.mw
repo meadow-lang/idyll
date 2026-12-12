@@ -989,6 +989,7 @@ def compilerSources : [String] =
     includeStr "Messages.mw",
     includeStr "Num.mw",
     includeStr "Overloads.mw",
+    includeStr "Paint.mw",
     includeStr "Parts.mw",
     includeStr "Project.mw",
     includeStr "Prompt.mw",

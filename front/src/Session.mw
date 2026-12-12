@@ -131,9 +131,11 @@ database! {
 -- shown; the lessons done, by id; the file they are kept in between
 -- sessions ("" for none), read once a session (`read`); what the course
 -- has declared, by name, which a learner's entry never replaces; the
--- lesson open last (-1 for none), which `:learn` takes up again; and
+-- lesson open last (-1 for none), which `:learn` takes up again;
 -- whether the course's contents were the last thing `:learn` showed, so
--- that `:next` opens a lesson rather than the tour.
+-- that `:next` opens a lesson rather than the tour; and the learner's last
+-- answer in the lesson open, right or not, which `:edit` puts back on the
+-- prompt.
 @derive(PartialEq)
 @pub record Learning = {
   at : Int,
@@ -145,7 +147,8 @@ database! {
   read : Bool,
   given : [String],
   last : Int,
-  listed : Bool
+  listed : Bool,
+  attempt : String
 }
 
 -- What renaming found wrong, at the name it was resolving: its headline,

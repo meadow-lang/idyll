@@ -1496,6 +1496,26 @@ the course declared is never replaced. An entry that declares the
 exercise's name is checked as `:check` checks it, and so is a proof kept by
 `:qed` that changed it; an expression that only uses the name is not.
 
+An answer can be gone over before it is entered and after. While a lesson
+is open, an entry of one line that declares something is unfinished
+(`Prompt.errorsIn`, `startsAnswer`), so a definition takes lines until an
+empty one, and the line editor's Up and Down go between them. What was
+answered last is kept in `Learning.attempt`, and `:edit` puts it back on the
+prompt; `:edit NAME` does the same with a declaration of the learner's. With
+no lesson open, `:edit` puts back the last entry.
+
+A lesson is set out in parts: its words under a rule, what is asked in a box
+(`Paint.boxed`), and what is said of an answer with a bar down its side
+(`Paint.barred`), green for right and yellow for not yet. On a terminal the
+course and the tour are coloured (`Paint.mw`): what is in backticks or set in
+by four spaces is code, coloured as the prompt colours what is typed, by the
+same parse and theme (`Lingua.Repl`'s `soft`). A token's spelling does not
+say whether a name is a type, a constructor or a function, so `Paint.Names`
+has the ones the lessons and the steps declare, and those are coloured too.
+Only colours are added, never a word changed, which a test holds for every
+lesson and step. `:theme` changes what is typed, and not yet these: Lingua
+keeps the theme to itself.
+
 `:next` and `:back` move through the course while a lesson is open, and
 through the tour otherwise; after `:learn` has listed the lessons, `:next`
 opens the first not done. Opening either the tour or the course leaves the

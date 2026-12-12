@@ -226,6 +226,8 @@ and `meadowup` install; the Rust REPL in `idyll-driver/` hasn't got it.
 | `:learn 9`, `:learn proofs` | open a lesson, or the first of a part            |
 | `:try`                   | the example, then a start on the exercise, on the prompt |
 | `:hint`                  | the next hint: two or three, each telling more      |
+| `:edit`                  | your last answer, back on the prompt to put right   |
+| `:edit pick`             | your declaration of that name, back on the prompt   |
 | `:check`                 | check the exercise against what you have declared   |
 | `:answer <text>`         | answer a question: a word, or a type                |
 | `:solution`              | an answer and why it works (the lesson isn't done)  |
@@ -243,6 +245,11 @@ that computes to the one wanted is as good as it, and a different universe
 is not. Entering a definition of the exercise's name checks it at once,
 and a wrong one can be entered again: while a lesson is open, a definition
 of a name you have already declared replaces the old one.
+
+While a lesson is open, a definition stays open as you type it: **Enter**
+begins a new line, **Up** and **Down** go back to a line to change it, and
+an empty line enters the whole. If it is refused, or isn't what was asked,
+`:edit` puts it back on the prompt as you left it.
 
 Each lesson declares what it uses (`Nat`, `Vec`, `plus`, `Eq`, ...) if you
 haven't, so you can start anywhere; `:declarations` shows them, and you
