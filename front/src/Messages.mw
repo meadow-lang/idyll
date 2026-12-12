@@ -238,6 +238,9 @@ fun worded (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diag
       else if kind == "UnsolvedMeta" then withNote "add a type annotation to pin it down" (withLabel at "could not infer ${word 0}" (errorAt at "unsolved metavariable"))
       else if kind == "MissingCases" then withLabel at "missing: ${S.join ", " words}" (errorAt at "the patterns do not cover every case")
       else if kind == "UnreachableClause" then withLabel at "the cases before this one cover everything it matches" (warningAt at "unreachable")
+      else if kind == "ImpossibleClause" then
+        withNote "say so with `impossible` in place of its right-hand side"
+          (withLabel at "no value matches these patterns, so this case cannot happen" (warningAt at "impossible case"))
       else if kind == "MayNotTerminate" then
         withNote
           (if word 1 == "counted down" then

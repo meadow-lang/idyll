@@ -397,6 +397,9 @@ pub enum TypeErrorKind {
     MissingCases(Vec<String>),
     /// an equation or alternative that can never be reached
     UnreachableClause,
+    /// an equation or alternative no value matches, which no clause before
+    /// it covers either: a case that cannot happen, which `impossible` says
+    ImpossibleClause,
     /// an equation with a different number of patterns from the first
     ClauseArity { expected: usize, given: usize },
     /// more patterns than the type has arguments
@@ -751,6 +754,9 @@ impl TypeError {
             TypeErrorKind::UnreachableClause => {
                 Diagnostic::warning("unreachable").label(here, "the cases before this one cover everything it matches")
             }
+            TypeErrorKind::ImpossibleClause => Diagnostic::warning("impossible case")
+                .label(here, "no value matches these patterns, so this case cannot happen")
+                .help("say so with `impossible` in place of its right-hand side"),
             TypeErrorKind::ClauseArity { expected, given } => {
                 Diagnostic::error("equations with different numbers of arguments")
                     .label(here, format!("this one has {given}, but the first has {expected}"))
