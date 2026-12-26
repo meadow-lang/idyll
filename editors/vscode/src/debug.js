@@ -60,7 +60,8 @@ class AdapterFactory {
 /// Ask for arguments, then debug one function: the "Debug" lens above it,
 /// or "Idyll: Debug Function…" on the one under the cursor.
 async function debugFunction(context, running, target) {
-  if (!target) {
+  // (from the editor's menu it is the file, and the cursor says which)
+  if (!target || !target.name) {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !isIdyll(editor.document)) {
       return vscode.window.showInformationMessage("Put the cursor in an Idyll function to debug it.");

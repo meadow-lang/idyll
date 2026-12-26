@@ -26,7 +26,8 @@ function packageRoot(file) {
 }
 
 async function testFunction(running, target) {
-  if (!target) {
+  // (from the editor's menu it is the file, and the cursor says which)
+  if (!target || !target.test) {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !isIdyll(editor.document)) {
       return vscode.window.showInformationMessage("Put the cursor in an Idyll `@test` to run it.");

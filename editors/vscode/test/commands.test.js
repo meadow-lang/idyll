@@ -120,6 +120,18 @@ test("Debug Function debugs the function the cursor is in, and nothing outside o
   for (const line of [5, 11]) assert.match((await at(line, "idyll.debugFunction")).join(), /^information: No top-level function here/, `line ${line}`);
 });
 
+test("from the editor's menu, which hands a command the file, it is the cursor that says what to run", async () => {
+  const menu = async (line, command) => {
+    vscode.window.activeTextEditor = { document, selection: { active: { line, character: 2 } } };
+    calls = [];
+    await commands[command](document.uri);
+    return calls;
+  };
+  assert.deepStrictEqual(await menu(3, "idyll.testFunction"), ["test Main.earlier"]);
+  assert.match((await menu(7, "idyll.testFunction")).join(), /^information: No `@test` here to run\./);
+  assert.deepStrictEqual(await menu(7, "idyll.debugFunction"), ["asked", "debug helper 3"]);
+});
+
 test("with no server running, the palette's commands say there is nothing to run", async () => {
   serving = false;
   assert.match((await at(3, "idyll.testFunction")).join(), /^information: No `@test` here to run\. \(Is the/);
