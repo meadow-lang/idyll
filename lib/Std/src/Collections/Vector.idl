@@ -100,7 +100,7 @@ data Vector a
 use Vector.*
 
 emptyNode : {a : Type} -> VNode a
-emptyNode = Branch Nothing #[; ]
+emptyNode = Branch Nothing #[;]
 
 -- The most elements a balanced node at `shift` can hold.
 nodeCap : Int -> Int
@@ -116,7 +116,7 @@ nodeLen shift (Branch Nothing kids)
 
 -- The running lengths of `kids`, children of a node at `shift`.
 sizesOf : {a : Type} -> Int -> Array (VNode a) -> Array Int
-sizesOf shift kids = sizesFrom shift kids 0 0 #[; ]
+sizesOf shift kids = sizesFrom shift kids 0 0 #[;]
 
 @terminating
 sizesFrom : {a : Type} -> Int -> Array (VNode a) -> Int -> Int -> Array Int -> Array Int
@@ -196,7 +196,7 @@ chunkEnd i n
 
 -- The array, in leaves of `width`.
 leavesOf : {a : Type} -> Array a -> Array (VNode a)
-leavesOf xs = leavesFrom xs 0 #[; ]
+leavesOf xs = leavesFrom xs 0 #[;]
 
 @terminating
 leavesFrom : {a : Type} -> Array a -> Int -> Array (VNode a) -> Array (VNode a)
@@ -207,7 +207,7 @@ leavesFrom xs i acc
 
 -- The nodes, in balanced branches of `width`.
 group : {a : Type} -> Array (VNode a) -> Array (VNode a)
-group nodes = groupFrom nodes 0 #[; ]
+group nodes = groupFrom nodes 0 #[;]
 
 @terminating
 groupFrom : {a : Type} -> Array (VNode a) -> Int -> Array (VNode a) -> Array (VNode a)
@@ -239,7 +239,7 @@ buildLevel level nodes
 @terminating
 nodeToArray : {a : Type} -> VNode a -> Array a
 nodeToArray (Leaf xs) = xs
-nodeToArray (Branch sizes kids) = nodesToArray kids 0 #[; ]
+nodeToArray (Branch sizes kids) = nodesToArray kids 0 #[;]
 
 @terminating
 nodesToArray : {a : Type} -> Array (VNode a) -> Int -> Array a -> Array a
@@ -255,7 +255,7 @@ nodesToArray kids i acc =
 newSpine : {a : Type} -> Int -> Array a -> VNode a
 newSpine shift chunk
   | shift == 0 = Leaf chunk
-  | otherwise = Branch Nothing #[newSpine (shift - bits) chunk; ]
+  | otherwise = Branch Nothing #[newSpine (shift - bits) chunk;]
 
 -- `chunk`, as the last leaf of `node`, which has room for it.
 @terminating
@@ -281,7 +281,7 @@ pushedShift shift node
 pushBackNode : {a : Type} -> Int -> VNode a -> Array a -> VNode a
 pushBackNode shift node chunk
   | fits shift node = appendChunk shift node chunk
-  | otherwise = appendChunk (shift + bits) (Branch Nothing #[node; ]) chunk
+  | otherwise = appendChunk (shift + bits) (Branch Nothing #[node;]) chunk
 
 -- The last leaf's elements, and the node without it.
 @terminating
@@ -304,7 +304,7 @@ popBackNode shift (Branch sizes kids)
 -- What a leaf holds; a branch where a leaf should be, nothing.
 leafOf : {a : Type} -> VNode a -> Array a
 leafOf (Leaf xs) = xs
-leafOf (Branch sizes kids) = #[; ]
+leafOf (Branch sizes kids) = #[;]
 
 -- A root of one child is that child, one level down: the shift, and the
 -- root.
@@ -333,15 +333,15 @@ shrunkNode shift (Branch sizes kids)
 prependChunk : {a : Type} -> Int -> VNode a -> Array a -> VNode a
 prependChunk shift (Leaf xs) chunk = Leaf xs
 prependChunk shift (Branch sizes kids) chunk
-  | shift == bits = relaxed shift (arrayConcat #[Leaf chunk; ] kids)
+  | shift == bits = relaxed shift (arrayConcat #[Leaf chunk;] kids)
   | nodeLen (shift - bits) (arrayGetOr emptyNode kids 0) + width < nodeCap (shift - bits) + 1 =
     relaxed shift (arraySet kids 0 (prependChunk (shift - bits) (arrayGetOr emptyNode kids 0) chunk))
-  | otherwise = relaxed shift (arrayConcat #[newSpine (shift - bits) chunk; ] kids)
+  | otherwise = relaxed shift (arrayConcat #[newSpine (shift - bits) chunk;] kids)
 
 pushFrontNode : {a : Type} -> Int -> VNode a -> Array a -> VNode a
 pushFrontNode shift node chunk
   | fits shift node = prependChunk shift node chunk
-  | otherwise = prependChunk (shift + bits) (Branch Nothing #[node; ]) chunk
+  | otherwise = prependChunk (shift + bits) (Branch Nothing #[node;]) chunk
 
 -- The first leaf's elements, and the node without it.
 @terminating
@@ -369,7 +369,7 @@ empty = Empty
 
 @pub
 singleton : {a : Type} -> a -> Vector a
-singleton x = Single #[x; ]
+singleton x = Single #[x;]
 
 -- The elements of an array, in order. Only whole chunks go into the tree,
 -- which indexes by radix on the understanding that every leaf but the
@@ -383,10 +383,10 @@ fromArray xs
     Full
       (arrayLen xs)
       (buildShift (wholeOf xs))
-      #[; ]
-      #[; ]
+      #[;]
+      #[;]
       (buildNode (wholeOf xs))
-      #[; ]
+      #[;]
       (arraySlice xs (wholeCount xs) (arrayLen xs))
 
 -- How many elements of `xs` make whole chunks, and those.
@@ -560,14 +560,14 @@ updateAt v i f =
 
 @pub
 pushBack : {a : Type} -> Vector a -> a -> Vector a
-pushBack Empty x = Single #[x; ]
+pushBack Empty x = Single #[x;]
 pushBack (Single xs) x
   | arrayLen xs < width = Single (arrayPush xs x)
-  | otherwise = Full (width + 1) bits xs #[; ] emptyNode #[; ] #[x; ]
+  | otherwise = Full (width + 1) bits xs #[;] emptyNode #[;] #[x;]
 pushBack (Full n sh oF iF mid iB oB) x
   | arrayLen oB < width = Full (n + 1) sh oF iF mid iB (arrayPush oB x)
-  | arrayLen iB == 0 = Full (n + 1) sh oF iF mid oB #[x; ]
-  | otherwise = Full (n + 1) (pushedShift sh mid) oF iF (pushBackNode sh mid iB) oB #[x; ]
+  | arrayLen iB == 0 = Full (n + 1) sh oF iF mid oB #[x;]
+  | otherwise = Full (n + 1) (pushedShift sh mid) oF iF (pushBackNode sh mid iB) oB #[x;]
 
 -- The one shape an empty vector has, `Empty`, and the small one for what
 -- fits in a chunk: every way of emptying a vector comes through here.
@@ -592,26 +592,26 @@ popBack (Full n sh oF iF mid iB oB)
   | 0 < arrayLen oB = normalize (Full (n - 1) sh oF iF mid iB (aInit oB))
   -- a buffer one short is no chunk: it moves to the outer place, since
   -- what sits in an inner one is pushed into the tree whole
-  | 0 < arrayLen iB = normalize (Full (n - 1) sh oF iF mid #[; ] (aInit iB))
+  | 0 < arrayLen iB = normalize (Full (n - 1) sh oF iF mid #[;] (aInit iB))
   | 0 < nodeLen sh mid =
     normalize (Full (n - 1) (shrunkShift sh (popBackNode sh mid)) oF iF (shrunkNode sh (popBackNode sh mid)) #[
       ;
     ] (aInit (lastChunk sh mid)))
-  | 0 < arrayLen iF = normalize (Full (n - 1) sh oF #[; ] mid #[; ] (aInit iF))
-  | otherwise = normalize (Full (n - 1) sh (aInit oF) #[; ] mid #[; ] #[; ])
+  | 0 < arrayLen iF = normalize (Full (n - 1) sh oF #[;] mid #[;] (aInit iF))
+  | otherwise = normalize (Full (n - 1) sh (aInit oF) #[;] mid #[;] #[;])
 
 -- Pushing and popping at the front.
 
 @pub
 pushFront : {a : Type} -> Vector a -> a -> Vector a
-pushFront Empty x = Single #[x; ]
+pushFront Empty x = Single #[x;]
 pushFront (Single xs) x
-  | arrayLen xs < width = Single (arrayConcat #[x; ] xs)
-  | otherwise = Full (width + 1) bits #[x; ] #[; ] emptyNode #[; ] xs
+  | arrayLen xs < width = Single (arrayConcat #[x;] xs)
+  | otherwise = Full (width + 1) bits #[x;] #[;] emptyNode #[;] xs
 pushFront (Full n sh oF iF mid iB oB) x
-  | arrayLen oF < width = Full (n + 1) sh (arrayConcat #[x; ] oF) iF mid iB oB
-  | arrayLen iF == 0 = Full (n + 1) sh #[x; ] oF mid iB oB
-  | otherwise = Full (n + 1) (pushedShift sh mid) #[x; ] oF (pushFrontNode sh mid iF) iB oB
+  | arrayLen oF < width = Full (n + 1) sh (arrayConcat #[x;] oF) iF mid iB oB
+  | arrayLen iF == 0 = Full (n + 1) sh #[x;] oF mid iB oB
+  | otherwise = Full (n + 1) (pushedShift sh mid) #[x;] oF (pushFrontNode sh mid iF) iB oB
 
 -- All but the first; an empty vector stays empty.
 @pub
@@ -620,19 +620,19 @@ popFront Empty = Empty
 popFront (Single xs) = normalize (Single (aTail xs))
 popFront (Full n sh oF iF mid iB oB)
   | 0 < arrayLen oF = normalize (Full (n - 1) sh (aTail oF) iF mid iB oB)
-  | 0 < arrayLen iF = normalize (Full (n - 1) sh (aTail iF) #[; ] mid iB oB)
+  | 0 < arrayLen iF = normalize (Full (n - 1) sh (aTail iF) #[;] mid iB oB)
   | 0 < nodeLen sh mid =
     normalize (Full (n - 1) (shrunkShift sh (popFrontNode sh mid)) (aTail (firstChunk sh mid)) #[
       ;
     ] (shrunkNode sh (popFrontNode sh mid)) iB oB)
-  | 0 < arrayLen iB = normalize (Full (n - 1) sh (aTail iB) #[; ] mid #[; ] oB)
-  | otherwise = normalize (Full (n - 1) sh (aTail oB) #[; ] mid #[; ] #[; ])
+  | 0 < arrayLen iB = normalize (Full (n - 1) sh (aTail iB) #[;] mid #[;] oB)
+  | otherwise = normalize (Full (n - 1) sh (aTail oB) #[;] mid #[;] #[;])
 
 -- Converting.
 
 @pub
 toArray : {a : Type} -> Vector a -> Array a
-toArray Empty = #[; ]
+toArray Empty = #[;]
 toArray (Single xs) = xs
 toArray (Full n sh oF iF mid iB oB) =
   arrayConcat (arrayConcat (arrayConcat (arrayConcat oF iF) (nodeToArray mid)) iB) oB
@@ -694,7 +694,7 @@ map f (Full n sh oF iF mid iB oB) =
 @terminating
 mapNode : {a b : Type} -> (a -> b ! e) -> VNode a -> VNode b ! e
 mapNode f (Leaf xs) = Leaf (A.map f xs)
-mapNode f (Branch sizes kids) = Branch sizes (mapNodes f kids 0 #[; ])
+mapNode f (Branch sizes kids) = Branch sizes (mapNodes f kids 0 #[;])
 
 @terminating
 mapNodes
