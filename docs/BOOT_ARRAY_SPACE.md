@@ -14,6 +14,7 @@ What IdyllBoot needs: nothing today.
   only before an element, as `Kind::SeqRest` does in
   `compiler/idyllic-format/src/style.rs`, so that a last `;` with nothing
   after it is followed directly by `]`.
-- The parser side needs no change: `#[;]` and `#[x;]` already parse in the
-  Rust parser, and `#[; ]` still parses. If IdyllBoot's parser accepts
-  `#[; ]`, check that it also accepts `#[;]` with no space.
+- The parser side needs no change: `#[;]` and `#[x;]` already parse in both
+  the Rust parser and IdyllBoot's (`IdyllBoot/src/Parse.idl`, the sequence
+  and array reader, says `#[;]` is the empty array), and `#[; ]` still
+  parses in both.
